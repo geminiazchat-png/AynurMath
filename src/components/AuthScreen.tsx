@@ -372,10 +372,14 @@ export function AuthScreen({ onSuccess }: AuthScreenProps) {
         <button
           type="button"
           onClick={() => resetPortal(null)}
-          className="text-xl font-bold tracking-tight text-[#0F1F3D] flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+          className="text-xl font-bold tracking-tight text-[#0F1F3D] flex items-center gap-2.5 whitespace-nowrap shrink-0 cursor-pointer"
         >
-          <span className="w-8 h-8 rounded-lg bg-[#1D63ED] text-white flex items-center justify-center font-mono text-sm font-semibold">
-            π
+          <span className="w-10 h-10 rounded-xl bg-white border border-[#E2ECF8] overflow-hidden flex items-center justify-center shrink-0">
+            <img
+              src="/assets/aistudio/logo_75915095.jpg"
+              alt="AynurMath loqosu"
+              className="w-full h-full object-contain scale-[1.18] translate-y-[-3%]"
+            />
           </span>
           AynurMath
         </button>

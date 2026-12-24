@@ -147,8 +147,12 @@ export default function App() {
     return (
       <div className="min-h-screen math-grid-bg flex items-center justify-center">
         <div className="text-center space-y-3">
-          <div className="w-12 h-12 rounded-2xl bg-[#1D63ED] text-white font-mono text-xl font-bold flex items-center justify-center mx-auto">
-            π
+          <div className="w-16 h-16 rounded-2xl bg-white border border-[#DCE7F5] shadow-sm overflow-hidden flex items-center justify-center mx-auto">
+            <img
+              src="/assets/aistudio/logo_75915095.jpg"
+              alt="AynurMath loqosu"
+              className="w-full h-full object-contain scale-[1.18] translate-y-[-3%]"
+            />
           </div>
           <div className="text-sm font-medium text-[#4A6182]">AynurMath yüklənir...</div>
         </div>
@@ -236,10 +240,14 @@ export default function App() {
     <div className="min-h-screen bg-[#F4F8FD] flex">
       {/* Desktop Sidebar */}
       <aside className="hidden lg:flex w-64 shrink-0 bg-white border-r border-[#DCE7F5] flex-col">
-        <div className="px-6 py-5 border-b border-[#EBF2FB]">
+        <div className="px-5 py-4 border-b border-[#EBF2FB]">
           <div className="text-lg font-bold tracking-tight text-[#0F1F3D] flex items-center gap-2.5">
-            <span className="w-8 h-8 rounded-lg bg-[#1D63ED] text-white flex items-center justify-center font-mono text-sm font-semibold">
-              π
+            <span className="w-9 h-9 rounded-xl bg-white border border-[#E2ECF8] overflow-hidden flex items-center justify-center shrink-0">
+              <img
+                src="/assets/aistudio/logo_75915095.jpg"
+                alt="AynurMath loqosu"
+                className="w-full h-full object-contain scale-[1.18] translate-y-[-3%]"
+              />
             </span>
             AynurMath
           </div>
@@ -307,7 +315,16 @@ export default function App() {
           />
           <aside className="relative z-10 w-64 bg-white h-full flex flex-col border-r border-[#DCE7F5]">
             <div className="px-5 py-4 border-b border-[#EBF2FB] flex items-center justify-between">
-              <span className="text-lg font-bold text-[#0F1F3D]">AynurMath</span>
+              <span className="text-lg font-bold text-[#0F1F3D] flex items-center gap-2.5">
+                <span className="w-8 h-8 rounded-lg bg-white border border-[#E2ECF8] overflow-hidden flex items-center justify-center shrink-0">
+                  <img
+                    src="/assets/aistudio/logo_75915095.jpg"
+                    alt="AynurMath loqosu"
+                    className="w-full h-full object-contain scale-[1.18] translate-y-[-3%]"
+                  />
+                </span>
+                AynurMath
+              </span>
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
@@ -375,6 +392,13 @@ export default function App() {
             >
               <Menu className="w-5 h-5" />
             </button>
+            <span className="lg:hidden w-8 h-8 rounded-lg bg-white border border-[#E2ECF8] overflow-hidden flex items-center justify-center shrink-0">
+              <img
+                src="/assets/aistudio/logo_75915095.jpg"
+                alt="AynurMath loqosu"
+                className="w-full h-full object-contain scale-[1.18] translate-y-[-3%]"
+              />
+            </span>
             <h1 className="text-base sm:text-lg font-bold text-[#0F1F3D] truncate">
               {pageTitleMap[activeTab]}
             </h1>

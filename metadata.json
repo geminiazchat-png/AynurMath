@@ -1,0 +1,6 @@
+{
+  "name": "AynurMath",
+  "description": "AynurMath — Riyaziyyat hazırlığı, sınaq nəticələri, cədvəl, ödənişlər və canlı mesajlaşma platforması.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

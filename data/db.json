@@ -1,0 +1,449 @@
+{
+  "users": [
+    {
+      "id": "user_teacher_aynur",
+      "role": "teacher",
+      "username": "Aynur",
+      "fullName": "Aynur Müəllimə",
+      "email": "tofiqahmedov667@gmail.com",
+      "phone": "60-579-65-91",
+      "avatarUrl": "/src/assets/images/avatar_aynur_teacher_1798122272401.jpg",
+      "linkedStudentIds": [],
+      "linkedParentIds": [],
+      "groupIds": [],
+      "onboarding": {
+        "completed": true,
+        "usernameChanged": true,
+        "emailAdded": true,
+        "phoneAdded": true,
+        "passwordChanged": true
+      },
+      "isLocked": false,
+      "lockReason": "",
+      "lockedAt": null,
+      "customPrice": null,
+      "customDueDate": null,
+      "paymentStatus": "none",
+      "lastPaidAt": null,
+      "createdAt": "2026-12-24T16:52:41.196Z",
+      "updatedAt": "2026-12-24T16:52:41.196Z",
+      "passwordSalt": "33ae8da30f253080d58cbad4faab2439",
+      "passwordHash": "a19eb7f9f13b5ec23cb36a41663a3721f746e6d5928a6bef77e400880faab729629aee79e6f6824c7c9ebf75b1cdb50da70c72539bf790bd769600d15ba3e979",
+      "firstLoginAvailable": false,
+      "customDueDay": null
+    },
+    {
+      "id": "usr_e0d88e9f63ac",
+      "role": "parent",
+      "username": "user1",
+      "fullName": "user1",
+      "email": "gemini.az.chat@gmail.com",
+      "phone": "",
+      "avatarUrl": "/assets/aistudio/image_b5ffa73d_afc500d2.jpg",
+      "firstLoginAvailable": true,
+      "linkedStudentIds": [],
+      "linkedParentIds": [],
+      "groupIds": [],
+      "onboarding": {
+        "completed": false,
+        "usernameChanged": false,
+        "emailAdded": true,
+        "phoneAdded": false,
+        "passwordChanged": false
+      },
+      "isLocked": false,
+      "lockReason": "",
+      "lockedAt": null,
+      "customPrice": null,
+      "customDueDate": null,
+      "paymentStatus": "paid",
+      "lastPaidAt": "2026-12-24T17:50:47.447Z",
+      "createdAt": "2026-12-24T17:49:29.490Z",
+      "updatedAt": "2026-12-24T17:51:51.884Z",
+      "passwordSalt": "1db142ff8dedb7326ce8c50a3731c3c3",
+      "passwordHash": "d49077afcfb692b7394a0d1c73746d0c81e11d31dc6491f60879f405cff145423106d49f6f64f8d6614665efb1f1cd78a63d02131811e4432808e1f406f76b17",
+      "customDueDay": null
+    },
+    {
+      "id": "usr_8544e4076a4d",
+      "role": "parent",
+      "username": "user2",
+      "fullName": "user2",
+      "email": "wchatglobal@gmail.com",
+      "phone": "",
+      "avatarUrl": "/assets/aistudio/image_b5ffa73d_afc500d2.jpg",
+      "firstLoginAvailable": true,
+      "linkedStudentIds": [],
+      "linkedParentIds": [],
+      "groupIds": [],
+      "onboarding": {
+        "completed": false,
+        "usernameChanged": false,
+        "emailAdded": true,
+        "phoneAdded": false,
+        "passwordChanged": false
+      },
+      "isLocked": false,
+      "lockReason": "",
+      "lockedAt": null,
+      "customPrice": null,
+      "customDueDate": null,
+      "paymentStatus": "paid",
+      "lastPaidAt": "2026-12-24T17:50:46.271Z",
+      "createdAt": "2026-12-24T17:50:27.740Z",
+      "updatedAt": "2026-12-24T17:50:46.271Z",
+      "passwordSalt": "ad345951068bf84a83a3b5ea8744f59b",
+      "passwordHash": "8279d662a0a925e67032b89497f646fbc952125968df8c713b8459970dab1eb8f6865af47dfde758bfffb702d790067d5db3814abe19ffb2671f419113ada8ac",
+      "customDueDay": null
+    }
+  ],
+  "sessions": [
+    {
+      "tokenHash": "715253ede3bda4c48cf1b4583a9e47823acaeddff5f4cdc4c1a63d97c869c2b4",
+      "userId": "usr_e0d88e9f63ac",
+      "keepSignedIn": true,
+      "createdAt": "2026-12-24T17:51:51.886Z",
+      "expiresAt": "2027-12-24T17:51:51.886Z"
+    }
+  ],
+  "settings": {
+    "m10Number": "60-579-65-91",
+    "cardNumber": "4169 7388 1234 5678",
+    "teacherPhone": "60-579-65-91",
+    "wchatHandle": "MV_TOFİQ",
+    "standardPrice": 80,
+    "standardDueDay": 1,
+    "standardDueDate": "2026-12-01",
+    "graceAmount": 3,
+    "graceUnit": "gun",
+    "updatedAt": "2026-12-24T17:58:17.530Z",
+    "firstLoginResetVersion": 2
+  },
+  "groups": [
+    {
+      "id": "grp_9a",
+      "name": "9-cu sinif Buraxılış",
+      "description": "Həftədə 3 dəfə riyaziyyat hazırlığı və sınaqlar",
+      "studentIds": [],
+      "createdAt": "2026-12-24T16:52:41.196Z"
+    }
+  ],
+  "schedules": [
+    {
+      "id": "sch_1",
+      "groupId": "grp_9a",
+      "dayOfWeek": "Bazar ertəsi",
+      "startTime": "15:00",
+      "endTime": "16:30",
+      "topic": "Tənliklər və bərabərsizliklər",
+      "room": "Əsas otaq",
+      "studentIds": [],
+      "createdAt": "2026-12-24T16:52:41.196Z"
+    },
+    {
+      "id": "sch_2",
+      "groupId": "grp_9a",
+      "dayOfWeek": "Çərşənbə",
+      "startTime": "15:00",
+      "endTime": "16:30",
+      "topic": "Funksiyalar və qrafiklər",
+      "room": "Əsas otaq",
+      "studentIds": [],
+      "createdAt": "2026-12-24T16:52:41.196Z"
+    },
+    {
+      "id": "sch_3",
+      "groupId": "grp_9a",
+      "dayOfWeek": "Cümə",
+      "startTime": "15:00",
+      "endTime": "16:30",
+      "topic": "Həftəlik sınaq təhlili",
+      "room": "Əsas otaq",
+      "studentIds": [],
+      "createdAt": "2026-12-24T16:52:41.196Z"
+    }
+  ],
+  "exams": [],
+  "payments": [
+    {
+      "id": "pay_a457e8f5522c",
+      "parentId": "usr_e0d88e9f63ac",
+      "parentUsername": "user1",
+      "parentFullName": "user1",
+      "studentFullName": "Müəllimə qeydi",
+      "method": "cash",
+      "amount": 80,
+      "lastFourDigits": "",
+      "status": "marked_paid",
+      "note": "Müəllimə tərəfindən ödənildi kimi qeyd edildi",
+      "createdAt": "2026-12-24T17:50:47.447Z",
+      "reviewedAt": "2026-12-24T17:50:47.447Z"
+    },
+    {
+      "id": "pay_d8caec7f3d3b",
+      "parentId": "usr_8544e4076a4d",
+      "parentUsername": "user2",
+      "parentFullName": "user2",
+      "studentFullName": "Müəllimə qeydi",
+      "method": "cash",
+      "amount": 80,
+      "lastFourDigits": "",
+      "status": "marked_paid",
+      "note": "Müəllimə tərəfindən ödənildi kimi qeyd edildi",
+      "createdAt": "2026-12-24T17:50:46.271Z",
+      "reviewedAt": "2026-12-24T17:50:46.271Z"
+    },
+    {
+      "id": "pay_7c25a064da6d",
+      "parentId": "usr_15416f4481a1",
+      "parentUsername": "user1",
+      "parentFullName": "user1",
+      "studentFullName": "Müəllimə qeydi",
+      "method": "cash",
+      "amount": 80,
+      "lastFourDigits": "",
+      "status": "marked_paid",
+      "note": "Müəllimə tərəfindən ödənildi kimi qeyd edildi",
+      "createdAt": "2026-12-24T17:06:06.743Z",
+      "reviewedAt": "2026-12-24T17:06:06.743Z"
+    },
+    {
+      "id": "pay_fc923dc88cb1",
+      "parentId": "usr_15416f4481a1",
+      "parentUsername": "user1",
+      "parentFullName": "user1",
+      "studentFullName": "Müəllimə qeydi",
+      "method": "cash",
+      "amount": 80,
+      "lastFourDigits": "",
+      "status": "marked_paid",
+      "note": "Müəllimə tərəfindən ödənildi kimi qeyd edildi",
+      "createdAt": "2026-12-24T17:06:01.182Z",
+      "reviewedAt": "2026-12-24T17:06:01.182Z"
+    },
+    {
+      "id": "pay_34f23354b942",
+      "parentId": "usr_15416f4481a1",
+      "parentUsername": "user1",
+      "parentFullName": "user1",
+      "studentFullName": "Müəllimə qeydi",
+      "method": "cash",
+      "amount": 80,
+      "lastFourDigits": "",
+      "status": "marked_paid",
+      "note": "Müəllimə tərəfindən ödənildi kimi qeyd edildi",
+      "createdAt": "2026-12-24T17:05:55.227Z",
+      "reviewedAt": "2026-12-24T17:05:55.227Z"
+    }
+  ],
+  "notifications": [
+    {
+      "id": "ntf_f85c76f53fa9",
+      "userId": "usr_e0d88e9f63ac",
+      "title": "Ödəniş təsdiqləndi",
+      "body": "Müəllimə 80 AZN məbləğində ödənişinizi \"Ödənildi\" kimi qeyd etdi.",
+      "type": "payment_approved",
+      "read": false,
+      "createdAt": "2026-12-24T17:50:47.447Z"
+    },
+    {
+      "id": "ntf_4303573d7d0c",
+      "userId": "usr_8544e4076a4d",
+      "title": "Ödəniş təsdiqləndi",
+      "body": "Müəllimə 80 AZN məbləğində ödənişinizi \"Ödənildi\" kimi qeyd etdi.",
+      "type": "payment_approved",
+      "read": false,
+      "createdAt": "2026-12-24T17:50:46.271Z"
+    },
+    {
+      "id": "ntf_89181098c2b4",
+      "userId": "user_teacher_aynur",
+      "title": "Avtomatik hesab kilidi",
+      "body": "user1 hesabı ödəniş gecikdiyinə görə avtomatik bağlandı.",
+      "type": "account_locked",
+      "read": false,
+      "createdAt": "2026-12-24T17:50:39.944Z"
+    },
+    {
+      "id": "ntf_51a5222f3cf4",
+      "userId": "usr_e0d88e9f63ac",
+      "title": "Hesab müvəqqəti bağlandı",
+      "body": "Ödəniş (80 AZN) təyin edilən 3 gun möhlət müddətində edilmədiyi üçün hesab müvəqqəti olaraq bağlandı.",
+      "type": "account_locked",
+      "read": false,
+      "createdAt": "2026-12-24T17:50:39.944Z"
+    },
+    {
+      "id": "ntf_6d4c80141342",
+      "userId": "usr_e0d88e9f63ac",
+      "title": "Hesab açıldı",
+      "body": "Müəllimə hesabınızı yenidən aktivləşdirdi.",
+      "type": "system",
+      "read": false,
+      "createdAt": "2026-12-24T17:50:39.944Z"
+    },
+    {
+      "id": "ntf_a9586ccf02e6",
+      "userId": "user_teacher_aynur",
+      "title": "Avtomatik hesab kilidi",
+      "body": "user2 hesabı ödəniş gecikdiyinə görə avtomatik bağlandı.",
+      "type": "account_locked",
+      "read": true,
+      "createdAt": "2026-12-24T17:50:28.041Z"
+    },
+    {
+      "id": "ntf_c3a44c9ab3aa",
+      "userId": "usr_8544e4076a4d",
+      "title": "Hesab müvəqqəti bağlandı",
+      "body": "Ödəniş (80 AZN) təyin edilən 3 gun möhlət müddətində edilmədiyi üçün hesab müvəqqəti olaraq bağlandı.",
+      "type": "account_locked",
+      "read": false,
+      "createdAt": "2026-12-24T17:50:28.041Z"
+    },
+    {
+      "id": "ntf_5ffcf89880d0",
+      "userId": "user_teacher_aynur",
+      "title": "Avtomatik hesab kilidi",
+      "body": "user1 hesabı ödəniş gecikdiyinə görə avtomatik bağlandı.",
+      "type": "account_locked",
+      "read": true,
+      "createdAt": "2026-12-24T17:49:29.989Z"
+    },
+    {
+      "id": "ntf_1e592ccd5375",
+      "userId": "usr_e0d88e9f63ac",
+      "title": "Hesab müvəqqəti bağlandı",
+      "body": "Ödəniş (80 AZN) təyin edilən 3 gun möhlət müddətində edilmədiyi üçün hesab müvəqqəti olaraq bağlandı.",
+      "type": "account_locked",
+      "read": false,
+      "createdAt": "2026-12-24T17:49:29.989Z"
+    },
+    {
+      "id": "ntf_8e15bdad30dd",
+      "userId": "usr_15416f4481a1",
+      "title": "Ödəniş təsdiqləndi",
+      "body": "Müəllimə 80 AZN məbləğində ödənişinizi \"Ödənildi\" kimi qeyd etdi.",
+      "type": "payment_approved",
+      "read": false,
+      "createdAt": "2026-12-24T17:06:06.743Z"
+    },
+    {
+      "id": "ntf_e69eb74bfc05",
+      "userId": "usr_15416f4481a1",
+      "title": "Ödəniş təsdiqləndi",
+      "body": "Müəllimə 80 AZN məbləğində ödənişinizi \"Ödənildi\" kimi qeyd etdi.",
+      "type": "payment_approved",
+      "read": false,
+      "createdAt": "2026-12-24T17:06:01.182Z"
+    },
+    {
+      "id": "ntf_a70fe90cbb0a",
+      "userId": "usr_15416f4481a1",
+      "title": "Ödəniş təsdiqləndi",
+      "body": "Müəllimə 80 AZN məbləğində ödənişinizi \"Ödənildi\" kimi qeyd etdi.",
+      "type": "payment_approved",
+      "read": false,
+      "createdAt": "2026-12-24T17:05:55.227Z"
+    },
+    {
+      "id": "ntf_5b5c3f8fd0e9",
+      "userId": "user_teacher_aynur",
+      "title": "Avtomatik hesab kilidi",
+      "body": "user1 hesabı ödəniş gecikdiyinə görə avtomatik bağlandı.",
+      "type": "account_locked",
+      "read": true,
+      "createdAt": "2026-12-24T17:05:45.362Z"
+    },
+    {
+      "id": "ntf_570ff64b2b05",
+      "userId": "usr_15416f4481a1",
+      "title": "Hesab müvəqqəti bağlandı",
+      "body": "Ödəniş (80 AZN) təyin edilən 3 gun möhlət müddətində edilmədiyi üçün hesab müvəqqəti olaraq bağlandı.",
+      "type": "account_locked",
+      "read": false,
+      "createdAt": "2026-12-24T17:05:45.362Z"
+    },
+    {
+      "id": "ntf_ee05f27850bc",
+      "userId": "usr_15416f4481a1",
+      "title": "Hesab açıldı",
+      "body": "Müəllimə hesabınızı yenidən aktivləşdirdi.",
+      "type": "system",
+      "read": false,
+      "createdAt": "2026-12-24T17:05:45.362Z"
+    },
+    {
+      "id": "ntf_24511e3823d3",
+      "userId": "user_teacher_aynur",
+      "title": "Avtomatik hesab kilidi",
+      "body": "user1 hesabı ödəniş gecikdiyinə görə avtomatik bağlandı.",
+      "type": "account_locked",
+      "read": true,
+      "createdAt": "2026-12-24T16:57:33.447Z"
+    },
+    {
+      "id": "ntf_6d4e1ccd6915",
+      "userId": "usr_15416f4481a1",
+      "title": "Hesab müvəqqəti bağlandı",
+      "body": "Ödəniş (80 AZN) təyin edilən 3 gun möhlət müddətində edilmədiyi üçün hesab müvəqqəti olaraq bağlandı.",
+      "type": "account_locked",
+      "read": false,
+      "createdAt": "2026-12-24T16:57:33.447Z"
+    },
+    {
+      "id": "ntf_9571c1e3bfd9",
+      "userId": "usr_15416f4481a1",
+      "title": "Hesab açıldı",
+      "body": "Müəllimə hesabınızı yenidən aktivləşdirdi.",
+      "type": "system",
+      "read": false,
+      "createdAt": "2026-12-24T16:57:33.447Z"
+    },
+    {
+      "id": "ntf_28762fb59d7b",
+      "userId": "user_teacher_aynur",
+      "title": "Avtomatik hesab kilidi",
+      "body": "user1 hesabı ödəniş gecikdiyinə görə avtomatik bağlandı.",
+      "type": "account_locked",
+      "read": true,
+      "createdAt": "2026-12-24T16:57:25.718Z"
+    },
+    {
+      "id": "ntf_ebbb9ddc267b",
+      "userId": "usr_15416f4481a1",
+      "title": "Hesab müvəqqəti bağlandı",
+      "body": "Ödəniş (80 AZN) təyin edilən 3 gun möhlət müddətində edilmədiyi üçün hesab müvəqqəti olaraq bağlandı.",
+      "type": "account_locked",
+      "read": false,
+      "createdAt": "2026-12-24T16:57:25.718Z"
+    },
+    {
+      "id": "ntf_007e483a097f",
+      "userId": "usr_15416f4481a1",
+      "title": "Hesab açıldı",
+      "body": "Müəllimə hesabınızı yenidən aktivləşdirdi.",
+      "type": "system",
+      "read": false,
+      "createdAt": "2026-12-24T16:57:25.717Z"
+    },
+    {
+      "id": "ntf_1af65620c447",
+      "userId": "user_teacher_aynur",
+      "title": "Avtomatik hesab kilidi",
+      "body": "user1 hesabı ödəniş gecikdiyinə görə avtomatik bağlandı.",
+      "type": "account_locked",
+      "read": true,
+      "createdAt": "2026-12-24T16:57:18.255Z"
+    },
+    {
+      "id": "ntf_3cebc5804467",
+      "userId": "usr_15416f4481a1",
+      "title": "Hesab müvəqqəti bağlandı",
+      "body": "Ödəniş (80 AZN) təyin edilən 3 gun möhlət müddətində edilmədiyi üçün hesab müvəqqəti olaraq bağlandı.",
+      "type": "account_locked",
+      "read": false,
+      "createdAt": "2026-12-24T16:57:18.255Z"
+    }
+  ],
+  "messages": []
+}

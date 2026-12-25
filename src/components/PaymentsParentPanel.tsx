@@ -9,7 +9,11 @@ import {
   Send,
   Smartphone,
 } from 'lucide-react';
-import type { BootstrapPayload, PaymentMethod } from '../shared/types';
+import {
+  computePaymentWindow,
+  type BootstrapPayload,
+  type PaymentMethod,
+} from '../shared/types';
 import { copyToClipboard, formatDateTimeAZ, formatDurationAZ } from '../lib/api';
 import { submitPayment } from '../lib/supabaseService';
 
@@ -74,6 +78,12 @@ export function PaymentsParentPanel({ data, onSync }: PaymentsParentPanelProps) 
   }
 
   const remainingMs = summary ? Math.max(0, new Date(summary.graceEndsAt).getTime() - nowMs) : 0;
+  const paymentWindow = summary
+    ? computePaymentWindow(summary.dueDay, summary.status)
+    : { canPay: false, windowOpensDate: '', dueDate: '', daysUntilDue: 0 };
+  const canPay = summary ? (summary.canPay ?? paymentWindow.canPay) : true;
+  const windowOpensAt = summary?.windowOpensAt || paymentWindow.windowOpensDate;
+  const daysUntilDue = summary?.daysUntilDue ?? paymentWindow.daysUntilDue;
 
   return (
     <div className="space-y-6 animate-fade-in-up">
@@ -85,6 +95,8 @@ export function PaymentsParentPanel({ data, onSync }: PaymentsParentPanelProps) 
               ? 'bg-[#ECFDF5] border-[#A7F3D0] text-[#065F46]'
               : summary.status === 'pending'
               ? 'bg-[#EFF5FF] border-[#BFDBFE] text-[#1E3A8A]'
+              : !canPay
+              ? 'bg-[#F1F5F9] border-[#CBD5E1] text-[#475569]'
               : 'bg-[#FFFBEB] border-[#FDE68A] text-[#92400E]'
           }`}
         >
@@ -97,17 +109,32 @@ export function PaymentsParentPanel({ data, onSync }: PaymentsParentPanelProps) 
             <div>
               <h3 className="text-base font-bold">
                 {summary.status === 'paid'
-                  ? 'Ödəniş ödənilib'
+                  ? 'Bu ayın ödənişi ödənilib (bağlıdır)'
                   : summary.status === 'pending'
                   ? 'Ödəniş müəllimə təsdiqindədir'
+                  : !canPay
+                  ? 'Ödəniş hələ açılmayıb'
                   : summary.isOverdue
-                  ? 'Ödəniş gecikib'
+                  ? 'Ödəniş gecikib — ödənilənə qədər açıqdır'
+                  : daysUntilDue > 0
+                  ? `Ödəniş açıqdır (ödəniş gününə ${daysUntilDue} gün qalıb)`
                   : 'Ödəniş günü çatdı — ödəniş edin'}
               </h3>
               <p className="text-sm opacity-90 mt-0.5">
                 Ödəniş günü: <strong className="font-mono">Hər ayın {summary.dueDay}-i</strong>{' '}
                 <span className="opacity-75 font-mono text-xs">({summary.dueDate})</span>
-                {summary.status === 'due' && (
+                {!canPay && summary.status === 'due' && windowOpensAt && (
+                  <>
+                    {' · '}Ödəniş günü <strong>3 gün əvvəl</strong> açılacaq:{' '}
+                    <strong className="font-mono tabular-nums">{windowOpensAt}</strong>
+                  </>
+                )}
+                {summary.status === 'paid' && (
+                  <>
+                    {' · '}Növbəti ayın ödəniş günündən 3 gün əvvəl yenidən açılacaq.
+                  </>
+                )}
+                {canPay && summary.status === 'due' && (
                   <>
                     {' · '}Möhlət sonuna qalan:{' '}
                     <strong className="font-mono tabular-nums">
@@ -242,7 +269,16 @@ export function PaymentsParentPanel({ data, onSync }: PaymentsParentPanelProps) 
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={handleSubmit} className={`space-y-4 ${!canPay ? 'opacity-65' : ''}`}>
+          {!canPay && summary && (
+            <div className="p-3.5 rounded-xl bg-slate-100 border border-slate-200 text-slate-600 text-xs font-medium">
+              {summary.status === 'paid'
+                ? 'Bu ayın ödənişi tamamlandığı üçün ödəniş düyməsi bağlanıb.'
+                : summary.status === 'pending'
+                ? 'Ödənişiniz hazırda müəllimə təsdiqində olduğu üçün gözləyin.'
+                : `Ödəniş yalnız ödəniş günündən 3 gün əvvəl (${windowOpensAt}) və ödəniş günündə (ödənilənə qədər) açıq olur.`}
+            </div>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-sm font-medium text-[#243B5E] mb-1.5">
@@ -251,10 +287,11 @@ export function PaymentsParentPanel({ data, onSync }: PaymentsParentPanelProps) 
               <input
                 type="text"
                 required
+                disabled={!canPay}
                 value={parentFullName}
                 onChange={(e) => setParentFullName(e.target.value)}
                 placeholder="Məs: Əliyev Rəşad"
-                className="w-full px-4 py-2.5 rounded-xl border border-[#CEDCEE] bg-[#FBFDFF] text-sm focus:outline-none focus:border-[#1D63ED]"
+                className="w-full px-4 py-2.5 rounded-xl border border-[#CEDCEE] bg-[#FBFDFF] disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed text-sm focus:outline-none focus:border-[#1D63ED]"
               />
             </div>
 
@@ -265,10 +302,11 @@ export function PaymentsParentPanel({ data, onSync }: PaymentsParentPanelProps) 
               <input
                 type="text"
                 required
+                disabled={!canPay}
                 value={studentFullName}
                 onChange={(e) => setStudentFullName(e.target.value)}
                 placeholder="Məs: Əliyev Murad"
-                className="w-full px-4 py-2.5 rounded-xl border border-[#CEDCEE] bg-[#FBFDFF] text-sm focus:outline-none focus:border-[#1D63ED]"
+                className="w-full px-4 py-2.5 rounded-xl border border-[#CEDCEE] bg-[#FBFDFF] disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed text-sm focus:outline-none focus:border-[#1D63ED]"
               />
             </div>
           </div>
@@ -283,12 +321,13 @@ export function PaymentsParentPanel({ data, onSync }: PaymentsParentPanelProps) 
               <input
                 type="text"
                 required
+                disabled={!canPay}
                 inputMode="numeric"
                 maxLength={4}
                 value={lastFour}
                 onChange={(e) => setLastFour(e.target.value.replace(/\D/g, '').slice(0, 4))}
                 placeholder="1234"
-                className="w-full sm:w-56 px-4 py-2.5 rounded-xl border border-[#CEDCEE] bg-[#FBFDFF] font-mono text-lg tracking-widest tabular-nums focus:outline-none focus:border-[#1D63ED]"
+                className="w-full sm:w-56 px-4 py-2.5 rounded-xl border border-[#CEDCEE] bg-[#FBFDFF] disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed font-mono text-lg tracking-widest tabular-nums focus:outline-none focus:border-[#1D63ED]"
               />
             </div>
           )}
@@ -299,20 +338,31 @@ export function PaymentsParentPanel({ data, onSync }: PaymentsParentPanelProps) 
             </label>
             <input
               type="text"
+              disabled={!canPay}
               value={note}
               onChange={(e) => setNote(e.target.value)}
               placeholder="Müəllimə üçün qeyd"
-              className="w-full px-4 py-2.5 rounded-xl border border-[#CEDCEE] bg-[#FBFDFF] text-sm focus:outline-none focus:border-[#1D63ED]"
+              className="w-full px-4 py-2.5 rounded-xl border border-[#CEDCEE] bg-[#FBFDFF] disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed text-sm focus:outline-none focus:border-[#1D63ED]"
             />
           </div>
 
           <button
             type="submit"
-            disabled={submitting}
-            className="px-6 py-3 rounded-xl bg-[#1D63ED] hover:bg-[#1650C4] disabled:opacity-60 text-white text-sm font-semibold flex items-center gap-2 cursor-pointer"
+            disabled={submitting || !canPay}
+            className={`px-6 py-3 rounded-xl text-sm font-semibold flex items-center gap-2 transition-colors ${
+              !canPay
+                ? 'bg-slate-200 text-slate-500 cursor-not-allowed'
+                : 'bg-[#1D63ED] hover:bg-[#1650C4] disabled:opacity-60 text-white cursor-pointer'
+            }`}
           >
             <Send className="w-4 h-4" />
-            {submitting
+            {summary?.status === 'paid'
+              ? 'Ödənilib (bağlıdır)'
+              : summary?.status === 'pending'
+              ? 'Təsdiq gözlənilir'
+              : !canPay
+              ? `Bağlıdır (${windowOpensAt} tarixində açılacaq)`
+              : submitting
               ? 'Göndərilir...'
               : method === 'cash'
               ? 'Nağd ödəniş etdim — Göndər'

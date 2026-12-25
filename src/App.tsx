@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Bell,
+  BookOpen,
   Calendar,
   ClipboardList,
   CreditCard,
@@ -13,7 +14,12 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import type { BootstrapPayload } from './shared/types';
+import {
+  DAYS_OF_WEEK,
+  type BootstrapPayload,
+  type DayLabelMode,
+  formatDayLabel,
+} from './shared/types';
 import { formatDateTimeAZ, setMemoryToken } from './lib/api';
 import {
   authLogout,
@@ -21,7 +27,14 @@ import {
   getSessionToken,
   markAllNotificationsRead,
   subscribeRealtimeSync,
+  teacherResetLessons,
+  teacherUpdateSettings,
 } from './lib/supabaseService';
+import {
+  getStoredAutoReset,
+  getStoredReferenceDay,
+  shouldTriggerWeeklyAutoReset,
+} from './lib/teacherPrefs';
 import { AuthScreen } from './components/AuthScreen';
 import { Avatar } from './components/Avatar';
 import { OnboardingSpotlight } from './components/OnboardingSpotlight';
@@ -29,11 +42,13 @@ import { ProfilePanel } from './components/ProfilePanel';
 import { ContactAndChatPanel } from './components/ContactAndChatPanel';
 import { PaymentsParentPanel } from './components/PaymentsParentPanel';
 import { TeacherPanel } from './components/TeacherPanel';
+import { TeacherLessonsPanel } from './components/TeacherLessonsPanel';
 import { AcademicAndChildrenPanel } from './components/AcademicAndChildrenPanel';
 
 type NavTab =
   | 'users'
   | 'groups'
+  | 'lessons'
   | 'exams'
   | 'schedule'
   | 'children'
@@ -48,6 +63,11 @@ export default function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [dueModalDismissed, setDueModalDismissed] = useState(false);
+  const [todayPromptOpen, setTodayPromptOpen] = useState(false);
+  const [promptMode, setPromptMode] = useState<DayLabelMode>('names');
+  const [promptDay, setPromptDay] = useState<string>(DAYS_OF_WEEK[0]);
+  const [savingToday, setSavingToday] = useState(false);
+  const [todayPromptError, setTodayPromptError] = useState('');
 
   const pickDefaultTab = useCallback((b: BootstrapPayload): NavTab => {
     if (b.user.role === 'teacher') return 'users';
@@ -119,10 +139,99 @@ export default function App() {
     };
   }, [userId]);
 
+  // First-time teacher prompt asking which day of the week today is
+  const userRole = data?.user.role;
+  const serverRefDay = data?.settings.referenceDayKey;
+  const serverDayMode = data?.settings.dayLabelMode;
+  useEffect(() => {
+    if (userRole !== 'teacher') return;
+    const stored = getStoredReferenceDay();
+    if (!serverRefDay && !stored) {
+      setPromptMode(serverDayMode === 'numbers' ? 'numbers' : 'names');
+      const jsDay = new Date().getDay();
+      const idx = jsDay === 0 ? 6 : jsDay - 1;
+      setPromptDay(DAYS_OF_WEEK[idx]);
+      setTodayPromptError('');
+      setTodayPromptOpen(true);
+    }
+  }, [userRole, serverRefDay, serverDayMode]);
+
+  // Weekly automatic lesson reset check based on teacher's selected anchor day & time
+  useEffect(() => {
+    if (!data || data.user.role !== 'teacher') return;
+    const checkAutoReset = async () => {
+      const localAuto = getStoredAutoReset();
+      const cfg = {
+        enabled:
+          typeof data.settings.autoResetEnabled === 'boolean'
+            ? data.settings.autoResetEnabled
+            : localAuto.enabled,
+        dayOfWeek: data.settings.autoResetDay || localAuto.dayOfWeek,
+        timeHHMM: data.settings.autoResetTime || localAuto.timeHHMM,
+      };
+      const localRef = getStoredReferenceDay();
+      const refDay =
+        data.settings.referenceDayKey && data.settings.referenceDaySetAt
+          ? { dayKey: data.settings.referenceDayKey, setAt: data.settings.referenceDaySetAt }
+          : localRef;
+      if (shouldTriggerWeeklyAutoReset(cfg, refDay)) {
+        try {
+          const res = await teacherResetLessons(true, data);
+          setData(res.bootstrap);
+        } catch {
+          // ignore silent auto-reset error
+        }
+      }
+    };
+    void checkAutoReset();
+    const id = window.setInterval(() => {
+      void checkAutoReset();
+    }, 30000);
+    return () => window.clearInterval(id);
+  }, [data]);
+
+  const openTodayPrompt = useCallback(() => {
+    if (!data) return;
+    setPromptMode(data.settings.dayLabelMode === 'numbers' ? 'numbers' : 'names');
+    const currentRef = data.settings.referenceDayKey || getStoredReferenceDay()?.dayKey;
+    if (currentRef) {
+      setPromptDay(currentRef);
+    } else {
+      const jsDay = new Date().getDay();
+      const idx = jsDay === 0 ? 6 : jsDay - 1;
+      setPromptDay(DAYS_OF_WEEK[idx]);
+    }
+    setTodayPromptError('');
+    setTodayPromptOpen(true);
+  }, [data]);
+
+  async function handleSaveTodayPrompt() {
+    if (!data) return;
+    setSavingToday(true);
+    setTodayPromptError('');
+    try {
+      const res = await teacherUpdateSettings(
+        {
+          dayLabelMode: promptMode,
+          referenceDayKey: promptDay,
+          referenceDaySetAt: new Date().toISOString(),
+        },
+        data
+      );
+      setData(res.bootstrap);
+      setTodayPromptOpen(false);
+    } catch (err) {
+      setTodayPromptError(err instanceof Error ? err.message : 'Yadda saxlanmadı.');
+    } finally {
+      setSavingToday(false);
+    }
+  }
+
   async function handleLogout() {
     await authLogout();
     setData(null);
     setDueModalDismissed(false);
+    setTodayPromptOpen(false);
   }
 
   async function handleMarkNotificationsRead() {
@@ -185,6 +294,7 @@ export default function App() {
     ? [
         { id: 'users', label: 'İstifadəçilər', icon: Users },
         { id: 'groups', label: 'Qruplar və Cədvəl', icon: Calendar },
+        { id: 'lessons', label: 'Dərslərim', icon: BookOpen },
         { id: 'exams', label: 'Sınaqlar', icon: ClipboardList },
         { id: 'payments', label: 'Ödənişlər', icon: CreditCard, badge: pendingPayments },
         { id: 'contact', label: 'Mesajlar', icon: MessageCircle, badge: unreadMessages },
@@ -219,6 +329,7 @@ export default function App() {
   const pageTitleMap: Record<NavTab, string> = {
     users: 'İstifadəçilər və Hesablar',
     groups: 'Qruplar və Hazırlıq Cədvəli',
+    lessons: 'Dərslərim və Həftəlik Qiymətləndirmə',
     exams: 'Sınaqlar və Nəticələr',
     schedule: 'Hazırlıq Cədvəli',
     children: 'Bağlı Şagirdlər',
@@ -487,6 +598,14 @@ export default function App() {
               <TeacherPanel section={activeTab} data={data} onSync={setData} />
             )}
 
+          {isTeacher && activeTab === 'lessons' && (
+            <TeacherLessonsPanel
+              data={data}
+              onSync={setData}
+              onOpenTodayPrompt={openTodayPrompt}
+            />
+          )}
+
           {!isTeacher && (activeTab === 'exams' || activeTab === 'schedule' || activeTab === 'children') && (
             <AcademicAndChildrenPanel data={data} onSync={setData} view={activeTab} />
           )}
@@ -549,6 +668,98 @@ export default function App() {
                 Ödəniş et
               </button>
             </div>
+          </div>
+        </div>
+      )}
+      {/* Teacher first-time "Bu gün hansı gündür?" modal */}
+      {isTeacher && todayPromptOpen && (
+        <div className="fixed inset-0 z-50 bg-[#08152E]/60 flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-white rounded-2xl border border-[#DCE7F5] shadow-xl p-6 space-y-5">
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-lg font-bold text-[#0F1F3D]">Bu gün hansı gündür?</h3>
+                {(data.settings.referenceDayKey || getStoredReferenceDay()) && (
+                  <button
+                    type="button"
+                    onClick={() => setTodayPromptOpen(false)}
+                    className="p-1 text-[#647B9E] hover:text-[#0F1F3D] cursor-pointer"
+                    aria-label="Bağla"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                )}
+              </div>
+              <p className="text-xs text-[#556C8F] mt-1 leading-relaxed">
+                Həftənin günlərinin görünüşünü və bu günün hansı gün olduğunu seçin. Avtomatik
+                həftəlik sıfırlama və dərslər bölməsi bu seçiminizə uyğun işləyəcək.
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <div className="text-xs font-semibold text-[#0F1F3D]">Görünüş formatı</div>
+              <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-[#F2F6FC] border border-[#DCE7F5]">
+                <button
+                  type="button"
+                  onClick={() => setPromptMode('names')}
+                  className={`py-2 px-3 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                    promptMode === 'names'
+                      ? 'bg-white text-[#1D63ED] border border-[#DCE7F5] shadow-xs'
+                      : 'text-[#556C8F] hover:text-[#0F1F3D]'
+                  }`}
+                >
+                  Yazı ilə (B.e., Ç.a.)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPromptMode('numbers')}
+                  className={`py-2 px-3 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                    promptMode === 'numbers'
+                      ? 'bg-white text-[#1D63ED] border border-[#DCE7F5] shadow-xs'
+                      : 'text-[#556C8F] hover:text-[#0F1F3D]'
+                  }`}
+                >
+                  1-ci gün, 2-ci gün
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <div className="text-xs font-semibold text-[#0F1F3D]">Bu günü seçin</div>
+              <div className="grid grid-cols-2 gap-2">
+                {DAYS_OF_WEEK.map((day) => {
+                  const selected = promptDay === day;
+                  return (
+                    <button
+                      key={day}
+                      type="button"
+                      onClick={() => setPromptDay(day)}
+                      className={`py-2.5 px-3 rounded-xl border text-xs font-semibold text-left transition-colors cursor-pointer ${
+                        selected
+                          ? 'bg-[#1D63ED] border-[#1D63ED] text-white'
+                          : 'bg-white border-[#DCE7F5] text-[#0F1F3D] hover:bg-[#F5F9FF]'
+                      }`}
+                    >
+                      {formatDayLabel(day, promptMode)}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {todayPromptError && (
+              <div className="text-xs text-[#B91C1C] bg-[#FEF2F2] border border-[#FECACA] rounded-xl px-3 py-2">
+                {todayPromptError}
+              </div>
+            )}
+
+            <button
+              type="button"
+              disabled={savingToday}
+              onClick={handleSaveTodayPrompt}
+              className="w-full py-2.5 px-4 rounded-xl bg-[#1D63ED] hover:bg-[#1650C4] text-white text-sm font-semibold cursor-pointer disabled:opacity-60"
+            >
+              {savingToday ? 'Yadda saxlanılır...' : 'Təsdiqlə və saxla'}
+            </button>
           </div>
         </div>
       )}

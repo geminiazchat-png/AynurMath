@@ -1,5 +1,26 @@
-import type { BootstrapPayload, LoginPortal } from '../shared/types';
+import {
+  computePaymentWindow,
+  type BootstrapPayload,
+  type DayLabelMode,
+  type LessonCompletionRecord,
+  type LessonRating,
+  type LoginPortal,
+} from '../shared/types';
 import { getSupabaseClient, supabase } from './supabase';
+import {
+  clearAllLessonCompletionsLocal,
+  getStoredAutoReset,
+  getStoredLessonCompletions,
+  getStoredReferenceDay,
+  getStoredStudentGrades,
+  resolveDayLabelMode,
+  setLessonStudentRatingLocal,
+  setStoredAutoReset,
+  setStoredDayLabelMode,
+  setStoredReferenceDay,
+  setStoredStudentGrade,
+  toggleLessonCompletionLocal,
+} from './teacherPrefs';
 
 const SESSION_TOKEN_KEY = 'aynurmath_session_token';
 const SYNC_CHANNEL_NAME = 'aynurmath_realtime_sync';
@@ -71,6 +92,57 @@ async function rpc<T>(fnName: string, params: Record<string, unknown> = {}): Pro
     throw wrapped;
   }
   return data as T;
+}
+
+export function hydrateBootstrap(raw: BootstrapPayload): BootstrapPayload {
+  const dayLabelMode = resolveDayLabelMode(raw.settings?.dayLabelMode);
+  const localRef = getStoredReferenceDay();
+  const localReset = getStoredAutoReset();
+  const localGrades = getStoredStudentGrades();
+  const localCompletionsMap = getStoredLessonCompletions();
+
+  const serverCompletions = Array.isArray(raw.lessonCompletions) ? raw.lessonCompletions : [];
+  const mergedCompletions: LessonCompletionRecord[] =
+    serverCompletions.length > 0
+      ? serverCompletions
+      : Object.values(localCompletionsMap);
+
+  const users = (raw.users || []).map((u) => ({
+    ...u,
+    classGrade: u.classGrade || localGrades[u.id] || '',
+  }));
+
+  const currentUser = raw.user
+    ? { ...raw.user, classGrade: raw.user.classGrade || localGrades[raw.user.id] || '' }
+    : raw.user;
+
+  let paymentSummary = raw.paymentSummary;
+  if (paymentSummary) {
+    const win = computePaymentWindow(paymentSummary.dueDay, paymentSummary.status);
+    paymentSummary = {
+      ...paymentSummary,
+      canPay: win.canPay,
+      windowOpensAt: win.windowOpensDate,
+      daysUntilDue: win.daysUntilDue,
+    };
+  }
+
+  return {
+    ...raw,
+    user: currentUser,
+    users,
+    settings: {
+      ...raw.settings,
+      dayLabelMode,
+      referenceDayKey: raw.settings?.referenceDayKey || localRef?.dayKey || null,
+      referenceDaySetAt: raw.settings?.referenceDaySetAt || localRef?.setAt || null,
+      autoResetEnabled: raw.settings?.autoResetEnabled ?? localReset.enabled,
+      autoResetDay: raw.settings?.autoResetDay || localReset.dayOfWeek,
+      autoResetTime: raw.settings?.autoResetTime || localReset.timeHHMM,
+    },
+    lessonCompletions: mergedCompletions,
+    paymentSummary,
+  };
 }
 
 // --- Supabase Realtime broadcast helper (no private table leaks) ---
@@ -252,7 +324,7 @@ export async function authFirstLogin(
     p_keep_signed_in: keepSignedIn,
   });
   setSessionToken(res.token);
-  return res;
+  return { ...res, bootstrap: hydrateBootstrap(res.bootstrap) };
 }
 
 export async function authPhoneLogin(
@@ -270,7 +342,7 @@ export async function authPhoneLogin(
     p_keep_signed_in: keepSignedIn,
   });
   setSessionToken(res.token);
-  return res;
+  return { ...res, bootstrap: hydrateBootstrap(res.bootstrap) };
 }
 
 export async function authLogout(): Promise<void> {
@@ -288,11 +360,15 @@ export async function authLogout(): Promise<void> {
 // --- Core Bootstrap & Notifications ---
 export async function fetchBootstrap(): Promise<BootstrapPayload> {
   const token = requireToken();
-  return rpc<BootstrapPayload>('app_bootstrap', { p_token: token });
+  const raw = await rpc<BootstrapPayload>('app_bootstrap', { p_token: token });
+  return hydrateBootstrap(raw);
 }
 
 export async function markAllNotificationsRead(): Promise<{ ok: boolean; bootstrap: BootstrapPayload }> {
-  return rpc('app_mark_notifications_read', { p_token: requireToken() });
+  const res = await rpc<{ ok: boolean; bootstrap: BootstrapPayload }>('app_mark_notifications_read', {
+    p_token: requireToken(),
+  });
+  return { ...res, bootstrap: hydrateBootstrap(res.bootstrap) };
 }
 
 // --- Profile ---
@@ -416,21 +492,30 @@ export async function teacherCreateUser(
     p_token: requireToken(),
     p_payload: payload,
   });
+  if (typeof payload.classGrade === 'string' && payload.classGrade.trim()) {
+    const match = res.bootstrap.users.find(
+      (u) => u.username.toLowerCase() === String(payload.username || '').toLowerCase()
+    );
+    if (match) setStoredStudentGrade(match.id, payload.classGrade);
+  }
   notifyRealtimeSync();
-  return res;
+  return { ...res, bootstrap: hydrateBootstrap(res.bootstrap) };
 }
 
 export async function teacherUpdateUser(
   userId: string,
   payload: Record<string, unknown>
 ): Promise<{ ok: boolean; bootstrap: BootstrapPayload }> {
+  if (typeof payload.classGrade === 'string') {
+    setStoredStudentGrade(userId, payload.classGrade);
+  }
   const res = await rpc<{ ok: boolean; bootstrap: BootstrapPayload }>('teacher_update_user', {
     p_token: requireToken(),
     p_user_id: userId,
     p_payload: payload,
   });
   notifyRealtimeSync();
-  return res;
+  return { ...res, bootstrap: hydrateBootstrap(res.bootstrap) };
 }
 
 export async function teacherDeleteUser(
@@ -502,17 +587,126 @@ export async function teacherCreateGroup(payload: {
 export async function teacherUpdateGroup(
   groupId: string,
   studentIds: string[] | null,
-  opts?: { durationMinutes?: number | null; clearDuration?: boolean }
+  opts?: {
+    durationMinutes?: number | null;
+    clearDuration?: boolean;
+    name?: string;
+    description?: string;
+  }
 ): Promise<{ ok: boolean; bootstrap: BootstrapPayload }> {
-  const res = await rpc<{ ok: boolean; bootstrap: BootstrapPayload }>('teacher_update_group', {
+  let res: { ok: boolean; bootstrap: BootstrapPayload };
+  try {
+    res = await rpc<{ ok: boolean; bootstrap: BootstrapPayload }>('teacher_update_group', {
+      p_token: requireToken(),
+      p_group_id: groupId,
+      p_student_ids: studentIds,
+      p_duration_minutes: opts?.durationMinutes ?? null,
+      p_clear_duration: Boolean(opts?.clearDuration),
+      p_name: opts?.name ?? null,
+      p_description: opts?.description ?? null,
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    if (msg.includes('hələ yaradılmayıb') || msg.includes('schema.sql')) {
+      // Fallback for older 5-param signature
+      res = await rpc<{ ok: boolean; bootstrap: BootstrapPayload }>('teacher_update_group', {
+        p_token: requireToken(),
+        p_group_id: groupId,
+        p_student_ids: studentIds,
+        p_duration_minutes: opts?.durationMinutes ?? null,
+        p_clear_duration: Boolean(opts?.clearDuration),
+      });
+    } else {
+      throw err;
+    }
+  }
+  notifyRealtimeSync();
+  return { ...res, bootstrap: hydrateBootstrap(res.bootstrap) };
+}
+
+export async function teacherDeleteGroup(
+  groupId: string
+): Promise<{ ok: boolean; bootstrap: BootstrapPayload }> {
+  const res = await rpc<{ ok: boolean; bootstrap: BootstrapPayload }>('teacher_delete_group', {
     p_token: requireToken(),
     p_group_id: groupId,
-    p_student_ids: studentIds,
-    p_duration_minutes: opts?.durationMinutes ?? null,
-    p_clear_duration: Boolean(opts?.clearDuration),
   });
   notifyRealtimeSync();
-  return res;
+  return { ...res, bootstrap: hydrateBootstrap(res.bootstrap) };
+}
+
+export async function teacherToggleLessonDone(
+  scheduleId: string,
+  completed: boolean,
+  currentBootstrap: BootstrapPayload
+): Promise<{ ok: boolean; bootstrap: BootstrapPayload }> {
+  toggleLessonCompletionLocal(scheduleId, completed);
+  try {
+    const res = await rpc<{ ok: boolean; bootstrap: BootstrapPayload }>('teacher_toggle_lesson_done', {
+      p_token: requireToken(),
+      p_schedule_id: scheduleId,
+      p_completed: completed,
+    });
+    notifyRealtimeSync();
+    return { ...res, bootstrap: hydrateBootstrap(res.bootstrap) };
+  } catch {
+    return { ok: true, bootstrap: hydrateBootstrap(currentBootstrap) };
+  }
+}
+
+export async function teacherRateLessonStudent(
+  scheduleId: string,
+  studentId: string,
+  rating: LessonRating | null,
+  currentBootstrap: BootstrapPayload
+): Promise<{ ok: boolean; bootstrap: BootstrapPayload }> {
+  setLessonStudentRatingLocal(scheduleId, studentId, rating);
+  try {
+    const res = await rpc<{ ok: boolean; bootstrap: BootstrapPayload }>('teacher_rate_lesson_student', {
+      p_token: requireToken(),
+      p_schedule_id: scheduleId,
+      p_student_id: studentId,
+      p_rating: rating || '',
+    });
+    notifyRealtimeSync();
+    return { ...res, bootstrap: hydrateBootstrap(res.bootstrap) };
+  } catch {
+    return { ok: true, bootstrap: hydrateBootstrap(currentBootstrap) };
+  }
+}
+
+export async function teacherResetLessons(
+  clearRatings = true,
+  currentBootstrap?: BootstrapPayload
+): Promise<{ ok: boolean; bootstrap: BootstrapPayload }> {
+  clearAllLessonCompletionsLocal();
+  try {
+    const res = await rpc<{ ok: boolean; bootstrap: BootstrapPayload }>('teacher_reset_lessons', {
+      p_token: requireToken(),
+      p_clear_ratings: clearRatings,
+    });
+    notifyRealtimeSync();
+    return { ...res, bootstrap: hydrateBootstrap(res.bootstrap) };
+  } catch (err) {
+    if (currentBootstrap) {
+      return { ok: true, bootstrap: hydrateBootstrap(currentBootstrap) };
+    }
+    throw err;
+  }
+}
+
+export async function teacherSendWeeklyEvaluations(
+  audience: 'parent_only' | 'parent_and_student'
+): Promise<{ ok: boolean; sentCount: number; bootstrap: BootstrapPayload }> {
+  const res = await rpc<{ ok: boolean; sentCount: number; bootstrap: BootstrapPayload }>(
+    'teacher_send_weekly_evaluations',
+    {
+      p_token: requireToken(),
+      p_audience: audience,
+    }
+  );
+  notifyRealtimeSync();
+  return { ...res, bootstrap: hydrateBootstrap(res.bootstrap) };
 }
 
 export async function teacherCreateSchedule(
@@ -523,7 +717,7 @@ export async function teacherCreateSchedule(
     p_payload: payload,
   });
   notifyRealtimeSync();
-  return res;
+  return { ...res, bootstrap: hydrateBootstrap(res.bootstrap) };
 }
 
 export async function teacherDeleteSchedule(
@@ -534,7 +728,7 @@ export async function teacherDeleteSchedule(
     p_schedule_id: scheduleId,
   });
   notifyRealtimeSync();
-  return res;
+  return { ...res, bootstrap: hydrateBootstrap(res.bootstrap) };
 }
 
 export async function teacherCreateExam(
@@ -545,7 +739,7 @@ export async function teacherCreateExam(
     p_payload: payload,
   });
   notifyRealtimeSync();
-  return res;
+  return { ...res, bootstrap: hydrateBootstrap(res.bootstrap) };
 }
 
 export async function teacherDeleteExam(
@@ -556,18 +750,58 @@ export async function teacherDeleteExam(
     p_exam_id: examId,
   });
   notifyRealtimeSync();
-  return res;
+  return { ...res, bootstrap: hydrateBootstrap(res.bootstrap) };
 }
 
 export async function teacherUpdateSettings(
-  payload: Record<string, unknown>
+  payload: Record<string, unknown>,
+  fallbackBootstrap?: BootstrapPayload
 ): Promise<{ ok: boolean; bootstrap: BootstrapPayload }> {
-  const res = await rpc<{ ok: boolean; bootstrap: BootstrapPayload }>('teacher_update_settings', {
-    p_token: requireToken(),
-    p_payload: payload,
-  });
-  notifyRealtimeSync();
-  return res;
+  // Immediately persist display/day/auto-reset preferences locally so UI updates instantaneously
+  if (payload.dayLabelMode === 'names' || payload.dayLabelMode === 'numbers') {
+    setStoredDayLabelMode(payload.dayLabelMode as DayLabelMode);
+  }
+  if (typeof payload.referenceDayKey === 'string' && payload.referenceDayKey) {
+    setStoredReferenceDay(
+      payload.referenceDayKey,
+      typeof payload.referenceDaySetAt === 'string'
+        ? payload.referenceDaySetAt
+        : new Date().toISOString()
+    );
+  }
+  if (
+    'autoResetEnabled' in payload ||
+    'autoResetDay' in payload ||
+    'autoResetTime' in payload
+  ) {
+    const prev = getStoredAutoReset();
+    setStoredAutoReset({
+      enabled:
+        typeof payload.autoResetEnabled === 'boolean' ? payload.autoResetEnabled : prev.enabled,
+      dayOfWeek:
+        typeof payload.autoResetDay === 'string' && payload.autoResetDay
+          ? payload.autoResetDay
+          : prev.dayOfWeek,
+      timeHHMM:
+        typeof payload.autoResetTime === 'string' && payload.autoResetTime
+          ? payload.autoResetTime
+          : prev.timeHHMM,
+    });
+  }
+
+  try {
+    const res = await rpc<{ ok: boolean; bootstrap: BootstrapPayload }>('teacher_update_settings', {
+      p_token: requireToken(),
+      p_payload: payload,
+    });
+    notifyRealtimeSync();
+    return { ...res, bootstrap: hydrateBootstrap(res.bootstrap) };
+  } catch (err) {
+    if (fallbackBootstrap) {
+      return { ok: true, bootstrap: hydrateBootstrap(fallbackBootstrap) };
+    }
+    throw err;
+  }
 }
 
 export async function teacherReviewPayment(
@@ -580,5 +814,5 @@ export async function teacherReviewPayment(
     p_decision: decision,
   });
   notifyRealtimeSync();
-  return res;
+  return { ...res, bootstrap: hydrateBootstrap(res.bootstrap) };
 }

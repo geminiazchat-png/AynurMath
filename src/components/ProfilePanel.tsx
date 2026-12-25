@@ -43,7 +43,7 @@ export function ProfilePanel({ user, data, onSync }: ProfilePanelProps) {
     setSavingField('dayLabelMode');
     try {
       setDayLabelMode(mode);
-      const res = await teacherUpdateSettings({ dayLabelMode: mode });
+      const res = await teacherUpdateSettings({ dayLabelMode: mode }, data);
       onSync(res.bootstrap);
       setFeedback({
         type: 'ok',

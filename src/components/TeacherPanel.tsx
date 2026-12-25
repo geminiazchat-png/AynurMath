@@ -6,7 +6,9 @@ import {
   CheckCircle2,
   ClipboardList,
   Copy,
+  Info,
   Lock,
+  MoreHorizontal,
   Pencil,
   Plus,
   RotateCcw,
@@ -27,6 +29,7 @@ import {
   type ExamShareMode,
   type GraceUnit,
   type PublicUser,
+  type StudyGroup,
   computeEndTimeHHMM,
   formatDayLabel,
   formatPhoneAZ,
@@ -39,6 +42,7 @@ import {
   teacherCreateSchedule,
   teacherCreateUser,
   teacherDeleteExam,
+  teacherDeleteGroup,
   teacherDeleteSchedule,
   teacherDeleteUser,
   teacherMarkPaid,
@@ -68,15 +72,29 @@ export function TeacherPanel({ section, data, onSync }: TeacherPanelProps) {
   const [newEmail, setNewEmail] = useState('');
   const [newPhone, setNewPhone] = useState('');
   const [newRole, setNewRole] = useState<'parent' | 'student' | ''>('');
+  const [newClassGrade, setNewClassGrade] = useState('');
   const [userSearch, setUserSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState<'all' | 'parent' | 'student'>('all');
   const [editingPrice, setEditingPrice] = useState<Record<string, string>>({});
   const [editingDue, setEditingDue] = useState<Record<string, string>>({});
 
+  // --- 3-dots menus & details/edit modals ---
+  const [openUserMenuId, setOpenUserMenuId] = useState<string | null>(null);
+  const [openGroupMenuId, setOpenGroupMenuId] = useState<string | null>(null);
+  const [viewingUser, setViewingUser] = useState<PublicUser | null>(null);
+  const [viewingGroup, setViewingGroup] = useState<StudyGroup | null>(null);
+  const [editingGroup, setEditingGroup] = useState<StudyGroup | null>(null);
+  const [editGroupName, setEditGroupName] = useState('');
+  const [editGroupDesc, setEditGroupDesc] = useState('');
+  const [editGroupDuration, setEditGroupDuration] = useState('');
+  const [editGroupStudentIds, setEditGroupStudentIds] = useState<string[]>([]);
+  const [editGroupSaving, setEditGroupSaving] = useState(false);
+
   // --- Edit User modal state ---
   const [editingUser, setEditingUser] = useState<PublicUser | null>(null);
   const [editUsername, setEditUsername] = useState('');
   const [editFullName, setEditFullName] = useState('');
+  const [editClassGrade, setEditClassGrade] = useState('');
   const [editRole, setEditRole] = useState<'parent' | 'student'>('parent');
   const [editEmail, setEditEmail] = useState('');
   const [editPhone, setEditPhone] = useState('');
@@ -172,6 +190,7 @@ export function TeacherPanel({ section, data, onSync }: TeacherPanelProps) {
         email: stripSpaces(newEmail),
         phone: stripSpaces(newPhone),
         role: newRole,
+        classGrade: newRole === 'student' ? newClassGrade.trim() : '',
       });
       onSync(res.bootstrap);
       setNewUsername('');
@@ -180,6 +199,7 @@ export function TeacherPanel({ section, data, onSync }: TeacherPanelProps) {
       setNewEmail('');
       setNewPhone('');
       setNewRole('');
+      setNewClassGrade('');
       showOk('Yeni hesab uğurla yaradıldı.');
     } catch (err) {
       showErr(err);
@@ -258,9 +278,11 @@ export function TeacherPanel({ section, data, onSync }: TeacherPanelProps) {
   }
 
   function openEditUser(u: PublicUser) {
+    setOpenUserMenuId(null);
     setEditingUser(u);
     setEditUsername(u.username);
     setEditFullName(u.fullName || '');
+    setEditClassGrade(u.classGrade || '');
     setEditRole(u.role === 'student' ? 'student' : 'parent');
     setEditEmail(u.email || '');
     setEditPhone(u.phone || '');
@@ -307,6 +329,7 @@ export function TeacherPanel({ section, data, onSync }: TeacherPanelProps) {
       const payload: Record<string, unknown> = {
         username: stripSpaces(editUsername),
         fullName: editFullName,
+        classGrade: editRole === 'student' ? editClassGrade.trim() : '',
         role: editRole,
         email: stripSpaces(editEmail),
         phone: stripSpaces(editPhone),
@@ -384,13 +407,61 @@ export function TeacherPanel({ section, data, onSync }: TeacherPanelProps) {
   async function handleChangeDayLabelMode(mode: DayLabelMode) {
     setFeedback(null);
     try {
-      const res = await teacherUpdateSettings({ dayLabelMode: mode });
+      const res = await teacherUpdateSettings({ dayLabelMode: mode }, data);
       onSync(res.bootstrap);
       showOk(
         mode === 'numbers'
           ? 'Gün görünüşü dəyişdirildi: 1-ci gün, 2-ci gün...'
           : 'Gün görünüşü dəyişdirildi: Həftə adları (Bazar ertəsi, Çərşənbə...).'
       );
+    } catch (err) {
+      showErr(err);
+    }
+  }
+
+  function openEditGroup(grp: StudyGroup) {
+    setOpenGroupMenuId(null);
+    setEditingGroup(grp);
+    setEditGroupName(grp.name);
+    setEditGroupDesc(grp.description || '');
+    setEditGroupDuration(grp.durationMinutes ? String(grp.durationMinutes) : '');
+    setEditGroupStudentIds(grp.studentIds || []);
+  }
+
+  async function handleSaveEditGroup(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingGroup || !editGroupName.trim()) return;
+    setEditGroupSaving(true);
+    setFeedback(null);
+    try {
+      const rawDur = editGroupDuration.trim();
+      const parsedDur =
+        rawDur !== '' && Number.isFinite(Number(rawDur))
+          ? Math.max(5, Math.min(600, Math.round(Number(rawDur))))
+          : null;
+      const res = await teacherUpdateGroup(editingGroup.id, editGroupStudentIds, {
+        name: editGroupName.trim(),
+        description: editGroupDesc.trim(),
+        durationMinutes: parsedDur,
+        clearDuration: rawDur === '',
+      });
+      onSync(res.bootstrap);
+      setEditingGroup(null);
+      showOk('Qrup məlumatları yeniləndi.');
+    } catch (err) {
+      showErr(err);
+    } finally {
+      setEditGroupSaving(false);
+    }
+  }
+
+  async function handleDeleteGroup(grp: StudyGroup) {
+    setOpenGroupMenuId(null);
+    setFeedback(null);
+    try {
+      const res = await teacherDeleteGroup(grp.id);
+      onSync(res.bootstrap);
+      showOk(`"${grp.name}" qrupu silindi.`);
     } catch (err) {
       showErr(err);
     }
@@ -705,6 +776,15 @@ export function TeacherPanel({ section, data, onSync }: TeacherPanelProps) {
                 maxLength={12}
                 className="px-4 py-2.5 rounded-xl border border-[#CEDCEE] bg-[#FBFDFF] font-mono tabular-nums text-sm focus:outline-none focus:border-[#1D63ED] sm:col-span-2"
               />
+              {newRole === 'student' && (
+                <input
+                  type="text"
+                  value={newClassGrade}
+                  onChange={(e) => setNewClassGrade(e.target.value)}
+                  placeholder="Neçənci sinif? (Məs: 9-cu sinif, 11A)"
+                  className="px-4 py-2.5 rounded-xl border border-[#CEDCEE] bg-[#FBFDFF] text-sm focus:outline-none focus:border-[#1D63ED] sm:col-span-2"
+                />
+              )}
             </div>
 
             <button
@@ -781,6 +861,14 @@ export function TeacherPanel({ section, data, onSync }: TeacherPanelProps) {
                               <span className="text-xs font-medium text-[#1D63ED]">
                                 {u.role === 'parent' ? 'Valideyn' : 'Şagird'}
                               </span>
+                              {u.role === 'student' && u.classGrade && (
+                                <>
+                                  <span aria-hidden="true" className="text-[#CBD9EE]">·</span>
+                                  <span className="text-xs font-semibold text-[#0F1F3D] bg-[#EFF5FF] px-2 py-0.5 rounded-md">
+                                    {u.classGrade}
+                                  </span>
+                                </>
+                              )}
                               <span aria-hidden="true" className="text-[#CBD9EE]">·</span>
                               <span
                                 className={`text-xs font-medium ${
@@ -852,23 +940,7 @@ export function TeacherPanel({ section, data, onSync }: TeacherPanelProps) {
                           </div>
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-2 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => openEditUser(u)}
-                            className="px-3 py-1.5 rounded-lg bg-[#1D63ED] hover:bg-[#1650C4] text-xs font-semibold text-white inline-flex items-center gap-1.5 cursor-pointer"
-                          >
-                            <Pencil className="w-3.5 h-3.5" />
-                            Redaktə et
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => copyField(`all_${u.id}`, summaryText)}
-                            className="px-3 py-1.5 rounded-lg border border-[#CBD9EE] hover:border-[#1D63ED] text-xs font-medium text-[#243B5E] inline-flex items-center gap-1.5 cursor-pointer"
-                          >
-                            {copiedId === `all_${u.id}` ? <Check className="w-3.5 h-3.5 text-[#059669]" /> : <Copy className="w-3.5 h-3.5 text-[#1D63ED]" />}
-                            Kopyala
-                          </button>
+                        <div className="flex items-center gap-2 shrink-0 relative">
                           {u.role === 'parent' && (
                             <button
                               type="button"
@@ -881,33 +953,90 @@ export function TeacherPanel({ section, data, onSync }: TeacherPanelProps) {
                           )}
                           <button
                             type="button"
-                            onClick={() => handleResetFirstLogin(u)}
-                            className="px-3 py-1.5 rounded-lg bg-[#EFF5FF] hover:bg-[#DCE9FD] border border-[#BFDBFE] text-xs font-semibold text-[#1D63ED] inline-flex items-center gap-1.5 cursor-pointer"
-                            title="1 dəfəlik ilk giriş haqqını yenidən aktiv et"
+                            onClick={() =>
+                              setOpenUserMenuId((prev) => (prev === u.id ? null : u.id))
+                            }
+                            className="p-2 rounded-lg border border-[#DCE7F5] bg-[#F8FBFF] hover:border-[#1D63ED] text-[#385073] cursor-pointer"
+                            title="Əməliyyatlar"
+                            aria-label="Əməliyyatlar"
                           >
-                            <RotateCcw className="w-3.5 h-3.5" />
-                            İlk girişi sıfırla
+                            <MoreHorizontal className="w-4 h-4" />
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => handleToggleLock(u)}
-                            className={`px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
-                              u.isLocked
-                                ? 'bg-[#1D63ED] text-white'
-                                : 'bg-[#FFFBEB] border border-[#FDE68A] text-[#92400E]'
-                            }`}
-                          >
-                            {u.isLocked ? <Unlock className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
-                            {u.isLocked ? 'Hesabı aç' : 'Hesabı bağla'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteUser(u)}
-                            className="p-1.5 rounded-lg text-[#B91C1C] hover:bg-[#FEF2F2] cursor-pointer"
-                            title="Sil"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
+
+                          {openUserMenuId === u.id && (
+                            <>
+                              <div
+                                className="fixed inset-0 z-20"
+                                onClick={() => setOpenUserMenuId(null)}
+                              />
+                              <div className="absolute right-0 top-full mt-1.5 w-52 bg-white border border-[#DCE7F5] rounded-xl shadow-lg z-30 py-1.5 text-xs">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenUserMenuId(null);
+                                    setViewingUser(u);
+                                  }}
+                                  className="w-full px-3.5 py-2 text-left hover:bg-[#F4F8FD] text-[#0F1F3D] flex items-center gap-2 cursor-pointer"
+                                >
+                                  <Info className="w-3.5 h-3.5 text-[#1D63ED]" />
+                                  İstifadəçi məlumatları
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openEditUser(u)}
+                                  className="w-full px-3.5 py-2 text-left hover:bg-[#F4F8FD] text-[#0F1F3D] flex items-center gap-2 cursor-pointer"
+                                >
+                                  <Pencil className="w-3.5 h-3.5 text-[#1D63ED]" />
+                                  Redaktə et
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenUserMenuId(null);
+                                    void copyField(`all_${u.id}`, summaryText);
+                                  }}
+                                  className="w-full px-3.5 py-2 text-left hover:bg-[#F4F8FD] text-[#0F1F3D] flex items-center gap-2 cursor-pointer"
+                                >
+                                  <Copy className="w-3.5 h-3.5 text-[#556C8F]" />
+                                  Məlumatı kopyala
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenUserMenuId(null);
+                                    void handleResetFirstLogin(u);
+                                  }}
+                                  className="w-full px-3.5 py-2 text-left hover:bg-[#F4F8FD] text-[#1D63ED] flex items-center gap-2 cursor-pointer"
+                                >
+                                  <RotateCcw className="w-3.5 h-3.5" />
+                                  İlk girişi sıfırla
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenUserMenuId(null);
+                                    void handleToggleLock(u);
+                                  }}
+                                  className="w-full px-3.5 py-2 text-left hover:bg-[#FFFBEB] text-[#92400E] flex items-center gap-2 cursor-pointer"
+                                >
+                                  {u.isLocked ? <Unlock className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+                                  {u.isLocked ? 'Hesabı aç' : 'Hesabı bağla'}
+                                </button>
+                                <div className="my-1 border-t border-[#EDF3FB]" />
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenUserMenuId(null);
+                                    void handleDeleteUser(u);
+                                  }}
+                                  className="w-full px-3.5 py-2 text-left hover:bg-[#FEF2F2] text-[#B91C1C] flex items-center gap-2 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  Sil
+                                </button>
+                              </div>
+                            </>
+                          )}
                         </div>
                       </div>
 
@@ -1328,19 +1457,70 @@ export function TeacherPanel({ section, data, onSync }: TeacherPanelProps) {
                       className="p-4 rounded-xl bg-[#F8FBFF] border border-[#E6EFFA] space-y-3"
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <div className="font-bold text-sm text-[#0F1F3D]">{grp.name}</div>
+                        <div className="min-w-0">
+                          <div className="font-bold text-sm text-[#0F1F3D] truncate">{grp.name}</div>
                           {grp.description && (
                             <div className="text-xs text-[#647B9E]">{grp.description}</div>
                           )}
                         </div>
-                        <span className="text-[11px] font-mono font-medium px-2 py-0.5 rounded-md bg-white border border-[#DCE7F5] text-[#556C8F] whitespace-nowrap tabular-nums">
-                          {grp.durationMinutes
-                            ? `Fərdi: ${grp.durationMinutes} dəq`
-                            : eff
-                            ? `Standart: ${eff} dəq`
-                            : 'Əl ilə vaxt'}
-                        </span>
+                        <div className="flex items-center gap-1.5 shrink-0 relative">
+                          <span className="text-[11px] font-mono font-medium px-2 py-0.5 rounded-md bg-white border border-[#DCE7F5] text-[#556C8F] whitespace-nowrap tabular-nums">
+                            {grp.durationMinutes
+                              ? `Fərdi: ${grp.durationMinutes} dəq`
+                              : eff
+                              ? `Standart: ${eff} dəq`
+                              : 'Əl ilə vaxt'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setOpenGroupMenuId((prev) => (prev === grp.id ? null : grp.id))
+                            }
+                            className="p-1.5 rounded-lg border border-[#DCE7F5] bg-white hover:border-[#1D63ED] text-[#385073] cursor-pointer"
+                            title="Qrup əməliyyatları"
+                            aria-label="Qrup əməliyyatları"
+                          >
+                            <MoreHorizontal className="w-4 h-4" />
+                          </button>
+                          {openGroupMenuId === grp.id && (
+                            <>
+                              <div
+                                className="fixed inset-0 z-20"
+                                onClick={() => setOpenGroupMenuId(null)}
+                              />
+                              <div className="absolute right-0 top-full mt-1.5 w-44 bg-white border border-[#DCE7F5] rounded-xl shadow-lg z-30 py-1.5 text-xs">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenGroupMenuId(null);
+                                    setViewingGroup(grp);
+                                  }}
+                                  className="w-full px-3.5 py-2 text-left hover:bg-[#F4F8FD] text-[#0F1F3D] flex items-center gap-2 cursor-pointer"
+                                >
+                                  <Info className="w-3.5 h-3.5 text-[#1D63ED]" />
+                                  Qrup məlumatları
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openEditGroup(grp)}
+                                  className="w-full px-3.5 py-2 text-left hover:bg-[#F4F8FD] text-[#0F1F3D] flex items-center gap-2 cursor-pointer"
+                                >
+                                  <Pencil className="w-3.5 h-3.5 text-[#1D63ED]" />
+                                  Qrupu redaktə et
+                                </button>
+                                <div className="my-1 border-t border-[#EDF3FB]" />
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDeleteGroup(grp)}
+                                  className="w-full px-3.5 py-2 text-left hover:bg-[#FEF2F2] text-[#B91C1C] flex items-center gap-2 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  Qrupu sil
+                                </button>
+                              </div>
+                            </>
+                          )}
+                        </div>
                       </div>
                       <div className="flex flex-wrap gap-1.5">
                         {students.length === 0 ? (
@@ -2099,6 +2279,20 @@ export function TeacherPanel({ section, data, onSync }: TeacherPanelProps) {
                     className="w-full px-3.5 py-2.5 rounded-xl border border-[#CEDCEE] bg-[#FBFDFF] font-mono tabular-nums text-sm focus:outline-none focus:border-[#1D63ED]"
                   />
                 </div>
+                {editRole === 'student' && (
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-medium text-[#556C8F] mb-1">
+                      Neçənci sinif?
+                    </label>
+                    <input
+                      type="text"
+                      value={editClassGrade}
+                      onChange={(e) => setEditClassGrade(e.target.value)}
+                      placeholder="Məs: 9-cu sinif, 11A"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#CEDCEE] bg-[#FBFDFF] text-sm focus:outline-none focus:border-[#1D63ED]"
+                    />
+                  </div>
+                )}
               </div>
 
               {/* First login toggle */}
@@ -2206,6 +2400,314 @@ export function TeacherPanel({ section, data, onSync }: TeacherPanelProps) {
                 >
                   <Save className="w-4 h-4" />
                   {editSaving ? 'Saxlanılır...' : 'Yadda saxla'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== USER DETAILS MODAL ==================== */}
+      {viewingUser && (
+        <div
+          className="fixed inset-0 z-50 bg-[#0F1F3D]/55 backdrop-blur-[2px] flex items-center justify-center p-4"
+          onClick={() => setViewingUser(null)}
+        >
+          <div
+            className="bg-white border border-[#DCE7F5] rounded-2xl w-full max-w-md shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-6 py-4 border-b border-[#E6EFFA] flex items-center justify-between">
+              <h3 className="text-base font-bold text-[#0F1F3D] flex items-center gap-2">
+                <Info className="w-4 h-4 text-[#1D63ED]" />
+                İstifadəçi məlumatları
+              </h3>
+              <button
+                type="button"
+                onClick={() => setViewingUser(null)}
+                className="p-1.5 rounded-lg text-[#647B9E] hover:bg-[#F0F5FC] cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-6 space-y-4 text-sm">
+              <div className="flex items-center gap-3.5">
+                <Avatar src={viewingUser.avatarUrl} name={viewingUser.username} size="lg" />
+                <div>
+                  <div className="font-bold text-base text-[#0F1F3D]">
+                    {viewingUser.fullName || viewingUser.username}
+                  </div>
+                  <div className="text-xs text-[#647B9E]">
+                    @{viewingUser.username} · {viewingUser.role === 'parent' ? 'Valideyn' : 'Şagird'}
+                  </div>
+                </div>
+              </div>
+              <div className="divide-y divide-[#EDF3FB] border border-[#E6EFFA] rounded-xl overflow-hidden text-xs">
+                {viewingUser.role === 'student' && (
+                  <div className="px-4 py-2.5 flex justify-between gap-2">
+                    <span className="text-[#647B9E]">Sinif</span>
+                    <span className="font-semibold text-[#0F1F3D]">{viewingUser.classGrade || 'Qeyd edilməyib'}</span>
+                  </div>
+                )}
+                <div className="px-4 py-2.5 flex justify-between gap-2">
+                  <span className="text-[#647B9E]">Gmail</span>
+                  <span className="font-semibold text-[#0F1F3D]">{viewingUser.email || 'Yoxdur'}</span>
+                </div>
+                <div className="px-4 py-2.5 flex justify-between gap-2">
+                  <span className="text-[#647B9E]">Telefon</span>
+                  <span className="font-mono font-semibold text-[#0F1F3D] tabular-nums">{viewingUser.phone || 'Yoxdur'}</span>
+                </div>
+                <div className="px-4 py-2.5 flex justify-between gap-2">
+                  <span className="text-[#647B9E]">İlk giriş haqqı</span>
+                  <span className={`font-semibold ${viewingUser.firstLoginAvailable ? 'text-[#059669]' : 'text-[#647B9E]'}`}>
+                    {viewingUser.firstLoginAvailable ? 'Aktivdir (1)' : 'İstifadə edilib'}
+                  </span>
+                </div>
+                <div className="px-4 py-2.5 flex justify-between gap-2">
+                  <span className="text-[#647B9E]">Status</span>
+                  <span className={`font-semibold ${viewingUser.isLocked ? 'text-[#DC2626]' : 'text-[#059669]'}`}>
+                    {viewingUser.isLocked ? 'Bağlıdır' : 'Aktiv'}
+                  </span>
+                </div>
+                {viewingUser.role === 'parent' && (
+                  <>
+                    <div className="px-4 py-2.5 flex justify-between gap-2">
+                      <span className="text-[#647B9E]">Aylıq ödəniş</span>
+                      <span className="font-mono font-semibold text-[#0F1F3D] tabular-nums">
+                        {viewingUser.customPrice ?? data.settings.standardPrice} ₼
+                      </span>
+                    </div>
+                    <div className="px-4 py-2.5 flex justify-between gap-2">
+                      <span className="text-[#647B9E]">Ödəniş günü</span>
+                      <span className="font-mono font-semibold text-[#0F1F3D]">
+                        Hər ayın {viewingUser.customDueDay ?? data.settings.standardDueDay}-i
+                      </span>
+                    </div>
+                  </>
+                )}
+              </div>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const u = viewingUser;
+                    setViewingUser(null);
+                    openEditUser(u);
+                  }}
+                  className="px-4 py-2 rounded-xl bg-[#1D63ED] text-white text-xs font-semibold cursor-pointer"
+                >
+                  Redaktə et
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== GROUP DETAILS MODAL ==================== */}
+      {viewingGroup && (
+        <div
+          className="fixed inset-0 z-50 bg-[#0F1F3D]/55 backdrop-blur-[2px] flex items-center justify-center p-4"
+          onClick={() => setViewingGroup(null)}
+        >
+          <div
+            className="bg-white border border-[#DCE7F5] rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-6 py-4 border-b border-[#E6EFFA] flex items-center justify-between">
+              <h3 className="text-base font-bold text-[#0F1F3D] flex items-center gap-2">
+                <Info className="w-4 h-4 text-[#1D63ED]" />
+                Qrup məlumatları
+              </h3>
+              <button
+                type="button"
+                onClick={() => setViewingGroup(null)}
+                className="p-1.5 rounded-lg text-[#647B9E] hover:bg-[#F0F5FC] cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-6 space-y-4 text-sm">
+              <div>
+                <div className="text-lg font-bold text-[#0F1F3D]">{viewingGroup.name}</div>
+                {viewingGroup.description && (
+                  <p className="text-xs text-[#647B9E] mt-0.5">{viewingGroup.description}</p>
+                )}
+              </div>
+              <div className="text-xs text-[#556C8F]">
+                Hazırlıq müddəti:{' '}
+                <strong className="text-[#0F1F3D] font-mono tabular-nums">
+                  {viewingGroup.durationMinutes
+                    ? `${viewingGroup.durationMinutes} dəq (fərdi)`
+                    : standardDuration
+                    ? `${standardDuration} dəq (standart)`
+                    : 'Əl ilə vaxt'}
+                </strong>
+              </div>
+              <div className="space-y-2">
+                <div className="text-xs font-bold text-[#0F1F3D]">
+                  Şagirdlər ({viewingGroup.studentIds.length})
+                </div>
+                {viewingGroup.studentIds.length === 0 ? (
+                  <p className="text-xs text-[#647B9E]">Bu qrupda hələ şagird yoxdur.</p>
+                ) : (
+                  <div className="flex flex-wrap gap-1.5">
+                    {viewingGroup.studentIds.map((sid) => {
+                      const st = students.find((x) => x.id === sid);
+                      return st ? (
+                        <span
+                          key={sid}
+                          className="px-2.5 py-1 rounded-lg bg-[#EFF5FF] text-[#1D63ED] text-xs font-medium"
+                        >
+                          {st.fullName || st.username}
+                          {st.classGrade ? ` · ${st.classGrade}` : ''}
+                        </span>
+                      ) : null;
+                    })}
+                  </div>
+                )}
+              </div>
+              <div className="space-y-2">
+                <div className="text-xs font-bold text-[#0F1F3D]">Hazırlıq cədvəli</div>
+                {data.schedules.filter((s) => s.groupId === viewingGroup.id).length === 0 ? (
+                  <p className="text-xs text-[#647B9E]">Cədvəl əlavə edilməyib.</p>
+                ) : (
+                  <div className="divide-y divide-[#EDF3FB] border border-[#E6EFFA] rounded-xl text-xs">
+                    {data.schedules
+                      .filter((s) => s.groupId === viewingGroup.id)
+                      .map((s) => (
+                        <div key={s.id} className="px-3.5 py-2 flex items-center justify-between gap-2">
+                          <span className="font-semibold text-[#0F1F3D]">
+                            {formatDayLabel(s.dayOfWeek, dayMode)}
+                            {s.isExtra ? ' (Əlavə)' : ''}
+                          </span>
+                          <span className="font-mono text-[#1D63ED] tabular-nums">
+                            {s.startTime}–{s.endTime}
+                          </span>
+                        </div>
+                      ))}
+                  </div>
+                )}
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const g = viewingGroup;
+                    setViewingGroup(null);
+                    openEditGroup(g);
+                  }}
+                  className="px-4 py-2 rounded-xl bg-[#1D63ED] text-white text-xs font-semibold cursor-pointer"
+                >
+                  Qrupu redaktə et
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== EDIT GROUP MODAL ==================== */}
+      {editingGroup && (
+        <div
+          className="fixed inset-0 z-50 bg-[#0F1F3D]/55 backdrop-blur-[2px] flex items-center justify-center p-4"
+          onClick={() => setEditingGroup(null)}
+        >
+          <div
+            className="bg-white border border-[#DCE7F5] rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-6 py-4 border-b border-[#E6EFFA] flex items-center justify-between">
+              <h3 className="text-base font-bold text-[#0F1F3D] flex items-center gap-2">
+                <Pencil className="w-4 h-4 text-[#1D63ED]" />
+                Qrupu redaktə et
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditingGroup(null)}
+                className="p-1.5 rounded-lg text-[#647B9E] hover:bg-[#F0F5FC] cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveEditGroup} className="p-6 space-y-4">
+              <div>
+                <label className="block text-xs font-medium text-[#556C8F] mb-1">Qrup adı *</label>
+                <input
+                  type="text"
+                  required
+                  value={editGroupName}
+                  onChange={(e) => setEditGroupName(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#CEDCEE] bg-[#FBFDFF] text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#556C8F] mb-1">Qısa qeyd</label>
+                <input
+                  type="text"
+                  value={editGroupDesc}
+                  onChange={(e) => setEditGroupDesc(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#CEDCEE] bg-[#FBFDFF] text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#556C8F] mb-1">
+                  Fərdi müddət (dəqiqə · 5–600, boş = standart)
+                </label>
+                <input
+                  type="number"
+                  min={5}
+                  max={600}
+                  value={editGroupDuration}
+                  onChange={(e) => setEditGroupDuration(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#CEDCEE] bg-[#FBFDFF] font-mono tabular-nums text-sm"
+                />
+              </div>
+              {students.length > 0 && (
+                <div>
+                  <div className="text-xs font-medium text-[#556C8F] mb-2">Şagirdlər</div>
+                  <div className="flex flex-wrap gap-2">
+                    {students.map((st) => {
+                      const active = editGroupStudentIds.includes(st.id);
+                      return (
+                        <button
+                          key={st.id}
+                          type="button"
+                          onClick={() =>
+                            setEditGroupStudentIds((prev) =>
+                              prev.includes(st.id)
+                                ? prev.filter((id) => id !== st.id)
+                                : [...prev, st.id]
+                            )
+                          }
+                          className={`px-3 py-1.5 rounded-lg text-xs font-medium border cursor-pointer ${
+                            active
+                              ? 'bg-[#1D63ED] border-[#1D63ED] text-white'
+                              : 'bg-[#F8FBFF] border-[#DCE7F5] text-[#385073]'
+                          }`}
+                        >
+                          {st.fullName || st.username}
+                          {st.classGrade ? ` · ${st.classGrade}` : ''}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingGroup(null)}
+                  className="px-4 py-2 rounded-xl border border-[#CBD9EE] text-xs font-medium text-[#385073] cursor-pointer"
+                >
+                  Ləğv et
+                </button>
+                <button
+                  type="submit"
+                  disabled={editGroupSaving}
+                  className="px-5 py-2 rounded-xl bg-[#1D63ED] hover:bg-[#1650C4] text-white text-xs font-semibold cursor-pointer"
+                >
+                  {editGroupSaving ? 'Saxlanılır...' : 'Yadda saxla'}
                 </button>
               </div>
             </form>

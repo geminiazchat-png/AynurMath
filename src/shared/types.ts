@@ -75,6 +75,7 @@ export interface PublicUser {
   customPrice: number | null;
   customDueDay: number | null; // 1..31 (recurring every month)
   customDueDate: string | null; // YYYY-MM-DD (legacy fallback)
+  classGrade?: string; // e.g. '9-cu sinif', '11A' (for students)
   paymentStatus: 'paid' | 'pending' | 'due' | 'overdue' | 'none';
   lastPaidAt: string | null;
   createdAt: string;
@@ -95,6 +96,12 @@ export interface AppSettings {
   graceUnit: GraceUnit;
   dayLabelMode: DayLabelMode;
   standardLessonDurationMin: number | null; // null = manual start/end per lesson
+  referenceDayKey?: string | null; // canonical weekday anchor selected by teacher
+  referenceDaySetAt?: string | null; // ISO timestamp when anchor was set
+  autoResetEnabled?: boolean;
+  autoResetDay?: string | null; // canonical weekday for weekly reset
+  autoResetTime?: string | null; // HH:MM for weekly reset
+  lastAutoResetAt?: string | null;
   firstLoginResetVersion: number;
   updatedAt: string;
 }
@@ -119,6 +126,22 @@ export interface ScheduleEntry {
   isExtra: boolean;
   studentIds: string[];
   createdAt: string;
+}
+
+export type LessonRating = 'pis' | 'orta' | 'yaxsi' | 'ela';
+
+export const LESSON_RATING_LABELS: Record<LessonRating, string> = {
+  pis: 'Pis',
+  orta: 'Orta',
+  yaxsi: 'Yaxşı',
+  ela: 'Əla',
+};
+
+export interface LessonCompletionRecord {
+  scheduleId: string;
+  completedAt: string;
+  studentRatings: Record<string, LessonRating>;
+  notes?: Record<string, string>;
 }
 
 export type ExamShareMode = 'all' | 'individual';
@@ -211,6 +234,7 @@ export interface BootstrapPayload {
   payments: PaymentSubmission[];
   notifications: AppNotification[];
   messages: ChatMessage[];
+  lessonCompletions?: LessonCompletionRecord[];
   paymentSummary: {
     amount: number;
     dueDay: number;
@@ -219,6 +243,9 @@ export interface BootstrapPayload {
     status: 'paid' | 'pending' | 'due' | 'overdue';
     isDueNow: boolean;
     isOverdue: boolean;
+    canPay?: boolean;
+    windowOpensAt?: string;
+    daysUntilDue?: number;
     remainingMs: number;
   } | null;
 }
@@ -261,13 +288,102 @@ export const DAYS_OF_WEEK_NUMBERS: Record<string, string> = {
   'Bazar': '7-ci gün',
 };
 
-export function formatDayLabel(dayKey: string, mode: DayLabelMode = 'names'): string {
-  if (mode === 'numbers') {
-    if (DAYS_OF_WEEK_NUMBERS[dayKey]) return DAYS_OF_WEEK_NUMBERS[dayKey];
-    return dayKey;
+export function normalizeDayKey(dayKey: string): string {
+  const cleaned = (dayKey || '').trim();
+  if (!cleaned) return DAYS_OF_WEEK[0];
+  if (DAYS_OF_WEEK_NUMBERS[cleaned]) return cleaned;
+  const reverse = Object.entries(DAYS_OF_WEEK_NUMBERS).find(
+    ([, num]) => num.toLowerCase() === cleaned.toLowerCase()
+  );
+  if (reverse) return reverse[0];
+  const ci = DAYS_OF_WEEK.find((d) => d.toLowerCase() === cleaned.toLowerCase());
+  if (ci) return ci;
+  const digitMatch = cleaned.match(/^([1-7])/);
+  if (digitMatch) {
+    return DAYS_OF_WEEK[Number(digitMatch[1]) - 1] || cleaned;
   }
-  const reverse = Object.entries(DAYS_OF_WEEK_NUMBERS).find(([, num]) => num === dayKey);
-  return reverse ? reverse[0] : dayKey;
+  return cleaned;
+}
+
+export function formatDayLabel(dayKey: string, mode: DayLabelMode = 'names'): string {
+  const canonical = normalizeDayKey(dayKey);
+  if (mode === 'numbers') {
+    return DAYS_OF_WEEK_NUMBERS[canonical] || canonical;
+  }
+  return canonical;
+}
+
+/**
+ * Returns the canonical weekday key based on the teacher's chosen reference anchor
+ * (if set), or falls back to the real local weekday.
+ */
+export function getEffectiveCurrentWeekday(
+  referenceDayKey?: string | null,
+  referenceDaySetAt?: string | null,
+  now: Date = new Date()
+): { dayKey: string; timeHHMM: string } {
+  const hh = String(now.getHours()).padStart(2, '0');
+  const mm = String(now.getMinutes()).padStart(2, '0');
+  const timeHHMM = `${hh}:${mm}`;
+
+  if (referenceDayKey && referenceDaySetAt) {
+    const anchorIdx = DAYS_OF_WEEK.indexOf(normalizeDayKey(referenceDayKey));
+    const anchorDate = new Date(referenceDaySetAt);
+    if (anchorIdx >= 0 && !Number.isNaN(anchorDate.getTime())) {
+      const startAnchor = new Date(anchorDate.getFullYear(), anchorDate.getMonth(), anchorDate.getDate());
+      const startNow = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      const diffDays = Math.round((startNow.getTime() - startAnchor.getTime()) / (24 * 60 * 60 * 1000));
+      const idx = ((anchorIdx + diffDays) % 7 + 7) % 7;
+      return { dayKey: DAYS_OF_WEEK[idx], timeHHMM };
+    }
+  }
+
+  // JS getDay(): 0=Sun..6=Sat -> map to DAYS_OF_WEEK (0=Mon..6=Sun)
+  const jsIdx = (now.getDay() + 6) % 7;
+  return { dayKey: DAYS_OF_WEEK[jsIdx], timeHHMM };
+}
+
+/**
+ * Computes whether a parent's monthly payment button should be open:
+ * - Open starting 3 days before the monthly due date.
+ * - Stays open on and after the due date until paid.
+ * - Grayed out/closed if already paid for this month, pending review, or more than 3 days before due date.
+ */
+export function computePaymentWindow(
+  dueDay: number,
+  status: 'paid' | 'pending' | 'due' | 'overdue',
+  now: Date = new Date()
+): { canPay: boolean; windowOpensDate: string; dueDate: string; daysUntilDue: number } {
+  const year = now.getFullYear();
+  const month = now.getMonth();
+  const lastDay = new Date(year, month + 1, 0).getDate();
+  const clamped = Math.max(1, Math.min(lastDay, Math.round(dueDay || 1)));
+
+  const dueStart = new Date(year, month, clamped);
+  const windowStart = new Date(year, month, clamped - 3);
+  const todayStart = new Date(year, month, now.getDate());
+
+  const diffDays = Math.round((dueStart.getTime() - todayStart.getTime()) / (24 * 60 * 60 * 1000));
+  const fmt = (d: Date) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+  if (status === 'paid' || status === 'pending') {
+    return {
+      canPay: false,
+      windowOpensDate: fmt(windowStart),
+      dueDate: fmt(dueStart),
+      daysUntilDue: diffDays,
+    };
+  }
+
+  // Open if within 3 days before due date OR on/after due date (overdue / unpaid)
+  const canPay = status === 'overdue' || todayStart.getTime() >= windowStart.getTime();
+  return {
+    canPay,
+    windowOpensDate: fmt(windowStart),
+    dueDate: fmt(dueStart),
+    daysUntilDue: diffDays,
+  };
 }
 
 export function computeEndTimeHHMM(startHHMM: string, durationMinutes: number): string {

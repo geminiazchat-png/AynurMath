@@ -172,10 +172,24 @@ CREATE TABLE IF NOT EXISTS public.schedules (
 -- Safe migrations for existing Supabase projects
 ALTER TABLE public.users ADD COLUMN IF NOT EXISTS otp_send_count INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE public.users ADD COLUMN IF NOT EXISTS otp_send_window_start TIMESTAMPTZ NULL;
+ALTER TABLE public.users ADD COLUMN IF NOT EXISTS class_grade TEXT NOT NULL DEFAULT '';
 ALTER TABLE public.app_settings ADD COLUMN IF NOT EXISTS day_label_mode TEXT NOT NULL DEFAULT 'names';
 ALTER TABLE public.app_settings ADD COLUMN IF NOT EXISTS standard_lesson_duration_min INTEGER NULL;
+ALTER TABLE public.app_settings ADD COLUMN IF NOT EXISTS reference_day_key TEXT NULL;
+ALTER TABLE public.app_settings ADD COLUMN IF NOT EXISTS reference_day_set_at TIMESTAMPTZ NULL;
+ALTER TABLE public.app_settings ADD COLUMN IF NOT EXISTS auto_reset_enabled BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE public.app_settings ADD COLUMN IF NOT EXISTS auto_reset_day TEXT NULL;
+ALTER TABLE public.app_settings ADD COLUMN IF NOT EXISTS auto_reset_time TEXT NULL;
+ALTER TABLE public.app_settings ADD COLUMN IF NOT EXISTS last_auto_reset_at TIMESTAMPTZ NULL;
 ALTER TABLE public.study_groups ADD COLUMN IF NOT EXISTS duration_minutes INTEGER NULL;
 ALTER TABLE public.schedules ADD COLUMN IF NOT EXISTS is_extra BOOLEAN NOT NULL DEFAULT FALSE;
+
+CREATE TABLE IF NOT EXISTS public.lesson_completions (
+  schedule_id TEXT PRIMARY KEY REFERENCES public.schedules(id) ON DELETE CASCADE,
+  completed_at TIMESTAMPTZ NULL DEFAULT now(),
+  student_ratings JSONB NOT NULL DEFAULT '{}'::jsonb,
+  notes JSONB NOT NULL DEFAULT '{}'::jsonb
+);
 
 CREATE INDEX IF NOT EXISTS idx_schedules_group ON public.schedules (group_id);
 
@@ -508,6 +522,7 @@ RETURNS JSONB LANGUAGE sql STABLE SECURITY DEFINER AS $$
     'customPrice', CASE WHEN u.custom_price IS NULL THEN NULL ELSE u.custom_price::float8 END,
     'customDueDay', u.custom_due_day,
     'customDueDate', u.custom_due_date,
+    'classGrade', COALESCE(u.class_grade, ''),
     'paymentStatus', u.payment_status,
     'lastPaidAt', u.last_paid_at,
     'createdAt', u.created_at,
@@ -706,6 +721,9 @@ BEGIN
       'status', v_status,
       'isDueNow', (v_status <> 'paid' AND CURRENT_DATE >= v_due_date),
       'isOverdue', (v_status = 'overdue'),
+      'canPay', (v_status NOT IN ('paid', 'pending') AND (v_status = 'overdue' OR CURRENT_DATE >= (v_due_date - 3))),
+      'windowOpensAt', (v_due_date - 3)::TEXT,
+      'daysUntilDue', (v_due_date - CURRENT_DATE)::INT,
       'remainingMs', GREATEST(0, (EXTRACT(EPOCH FROM (v_grace_end - now())) * 1000)::bigint)
     );
   END IF;
@@ -733,6 +751,12 @@ BEGIN
       'graceUnit', v_settings.grace_unit,
       'dayLabelMode', COALESCE(v_settings.day_label_mode, 'names'),
       'standardLessonDurationMin', v_settings.standard_lesson_duration_min,
+      'referenceDayKey', v_settings.reference_day_key,
+      'referenceDaySetAt', v_settings.reference_day_set_at,
+      'autoResetEnabled', COALESCE(v_settings.auto_reset_enabled, FALSE),
+      'autoResetDay', v_settings.auto_reset_day,
+      'autoResetTime', v_settings.auto_reset_time,
+      'lastAutoResetAt', v_settings.last_auto_reset_at,
       'firstLoginResetVersion', v_settings.first_login_reset_version,
       'updatedAt', v_settings.updated_at
     ),
@@ -743,6 +767,18 @@ BEGIN
     'payments', v_payments,
     'notifications', v_notifications,
     'messages', v_messages,
+    'lessonCompletions', CASE
+      WHEN v_user.role = 'teacher' THEN COALESCE((
+        SELECT jsonb_agg(jsonb_build_object(
+          'scheduleId', lc.schedule_id,
+          'completedAt', lc.completed_at,
+          'studentRatings', COALESCE(lc.student_ratings, '{}'::jsonb),
+          'notes', COALESCE(lc.notes, '{}'::jsonb)
+        ))
+        FROM public.lesson_completions lc
+      ), '[]'::jsonb)
+      ELSE '[]'::jsonb
+    END,
     'paymentSummary', v_payment_summary
   );
 END;
@@ -1141,6 +1177,17 @@ BEGIN
   IF p_method = 'cash' THEN v_last4 := ''; END IF;
 
   SELECT * INTO v_settings FROM public.app_settings WHERE id = 1;
+  IF (v_parent.last_paid_at IS NOT NULL AND date_trunc('month', v_parent.last_paid_at) = date_trunc('month', now()))
+     OR v_parent.payment_status = 'paid' THEN
+    RAISE EXCEPTION 'Bu ay üçün ödəniş artıq tamamlanıb.';
+  END IF;
+  IF v_parent.payment_status = 'pending' THEN
+    RAISE EXCEPTION 'Əvvəlki ödənişiniz hazırda müəllimə təsdiqindədir.';
+  END IF;
+  IF v_parent.payment_status <> 'overdue'
+     AND CURRENT_DATE < (public.current_month_due_date(COALESCE(v_parent.custom_due_day, v_settings.standard_due_day, 1)) - 3) THEN
+    RAISE EXCEPTION 'Ödəniş yalnız ödəniş günündən 3 gün əvvəl və ödəniş günündə (ödənilənə qədər) açıq olur.';
+  END IF;
   v_amount := COALESCE(v_parent.custom_price, v_settings.standard_price);
 
   INSERT INTO public.payments (parent_id, parent_username, parent_full_name, student_full_name, method, amount, last_four_digits, status, note)
@@ -1271,11 +1318,13 @@ BEGIN
   END IF;
 
   INSERT INTO public.users (
-    role, username, full_name, email, phone, password_salt, password_hash,
+    role, username, full_name, email, phone, class_grade, password_salt, password_hash,
     first_login_available, onboarding_email_added, onboarding_phone_added, payment_status
   ) VALUES (
     v_role::user_role, v_username, COALESCE(NULLIF(v_full_name, ''), v_username),
-    v_email, v_phone, 'bcrypt', crypt(v_password, gen_salt('bf')),
+    v_email, v_phone,
+    CASE WHEN v_role = 'student' THEN left(trim(COALESCE(p_payload->>'classGrade', '')), 40) ELSE '' END,
+    'bcrypt', crypt(v_password, gen_salt('bf')),
     TRUE, (v_email <> ''), (v_phone <> ''),
     CASE WHEN v_role = 'parent' THEN 'due'::payment_status ELSE 'none'::payment_status END
   ) RETURNING id INTO v_new_id;
@@ -1310,6 +1359,10 @@ BEGIN
 
   IF p_payload ? 'fullName' THEN
     UPDATE public.users SET full_name = COALESCE(NULLIF(left(trim(COALESCE(p_payload->>'fullName', '')), 64), ''), username) WHERE id = v_target.id;
+  END IF;
+
+  IF p_payload ? 'classGrade' THEN
+    UPDATE public.users SET class_grade = left(trim(COALESCE(p_payload->>'classGrade', '')), 40) WHERE id = v_target.id;
   END IF;
 
   IF p_payload ? 'email' THEN
@@ -1521,18 +1574,28 @@ BEGIN
 END;
 $$;
 
+DROP FUNCTION IF EXISTS public.teacher_update_group(TEXT, TEXT, TEXT[], INTEGER, BOOLEAN);
+
 CREATE OR REPLACE FUNCTION public.teacher_update_group(
   p_token TEXT,
   p_group_id TEXT,
   p_student_ids TEXT[] DEFAULT NULL,
   p_duration_minutes INTEGER DEFAULT NULL,
-  p_clear_duration BOOLEAN DEFAULT FALSE
+  p_clear_duration BOOLEAN DEFAULT FALSE,
+  p_name TEXT DEFAULT NULL,
+  p_description TEXT DEFAULT NULL
 )
 RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER AS $$
 DECLARE
   v_teacher public.users%ROWTYPE := public.require_teacher(p_token);
   v_sid TEXT;
 BEGIN
+  IF p_name IS NOT NULL AND trim(p_name) <> '' THEN
+    UPDATE public.study_groups SET name = trim(p_name) WHERE id = p_group_id;
+  END IF;
+  IF p_description IS NOT NULL THEN
+    UPDATE public.study_groups SET description = trim(p_description) WHERE id = p_group_id;
+  END IF;
   IF p_student_ids IS NOT NULL THEN
     DELETE FROM public.group_students WHERE group_id = p_group_id;
     FOREACH v_sid IN ARRAY p_student_ids LOOP
@@ -1545,6 +1608,147 @@ BEGIN
     UPDATE public.study_groups SET duration_minutes = GREATEST(5, LEAST(600, p_duration_minutes)) WHERE id = p_group_id;
   END IF;
   RETURN jsonb_build_object('ok', TRUE, 'bootstrap', public.build_bootstrap_json(v_teacher.id));
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.teacher_delete_group(p_token TEXT, p_group_id TEXT)
+RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER AS $$
+DECLARE
+  v_teacher public.users%ROWTYPE := public.require_teacher(p_token);
+BEGIN
+  DELETE FROM public.study_groups WHERE id = p_group_id;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Qrup tapılmadı.'; END IF;
+  RETURN jsonb_build_object('ok', TRUE, 'bootstrap', public.build_bootstrap_json(v_teacher.id));
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.teacher_toggle_lesson_done(
+  p_token TEXT,
+  p_schedule_id TEXT,
+  p_completed BOOLEAN DEFAULT TRUE
+)
+RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER AS $$
+DECLARE
+  v_teacher public.users%ROWTYPE := public.require_teacher(p_token);
+BEGIN
+  IF p_completed THEN
+    INSERT INTO public.lesson_completions (schedule_id, completed_at)
+    VALUES (p_schedule_id, now())
+    ON CONFLICT (schedule_id) DO UPDATE SET completed_at = now();
+  ELSE
+    DELETE FROM public.lesson_completions WHERE schedule_id = p_schedule_id;
+  END IF;
+  RETURN jsonb_build_object('ok', TRUE, 'bootstrap', public.build_bootstrap_json(v_teacher.id));
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.teacher_rate_lesson_student(
+  p_token TEXT,
+  p_schedule_id TEXT,
+  p_student_id TEXT,
+  p_rating TEXT DEFAULT NULL
+)
+RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER AS $$
+DECLARE
+  v_teacher public.users%ROWTYPE := public.require_teacher(p_token);
+  v_ratings JSONB;
+BEGIN
+  INSERT INTO public.lesson_completions (schedule_id, completed_at, student_ratings)
+  VALUES (p_schedule_id, now(), '{}'::jsonb)
+  ON CONFLICT (schedule_id) DO NOTHING;
+
+  SELECT COALESCE(student_ratings, '{}'::jsonb) INTO v_ratings
+  FROM public.lesson_completions WHERE schedule_id = p_schedule_id;
+
+  IF p_rating IS NULL OR p_rating = '' THEN
+    v_ratings := v_ratings - p_student_id;
+  ELSIF p_rating IN ('pis', 'orta', 'yaxsi', 'ela') THEN
+    v_ratings := jsonb_set(v_ratings, ARRAY[p_student_id], to_jsonb(p_rating), TRUE);
+  ELSE
+    RAISE EXCEPTION 'Düzgün qiymət seçin (pis, orta, yaxsi, ela).';
+  END IF;
+
+  UPDATE public.lesson_completions SET student_ratings = v_ratings WHERE schedule_id = p_schedule_id;
+  RETURN jsonb_build_object('ok', TRUE, 'bootstrap', public.build_bootstrap_json(v_teacher.id));
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.teacher_reset_lessons(
+  p_token TEXT,
+  p_clear_ratings BOOLEAN DEFAULT TRUE
+)
+RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER AS $$
+DECLARE
+  v_teacher public.users%ROWTYPE := public.require_teacher(p_token);
+BEGIN
+  IF COALESCE(p_clear_ratings, TRUE) THEN
+    DELETE FROM public.lesson_completions;
+  ELSE
+    UPDATE public.lesson_completions SET completed_at = NULL;
+  END IF;
+  UPDATE public.app_settings SET last_auto_reset_at = now() WHERE id = 1;
+  RETURN jsonb_build_object('ok', TRUE, 'bootstrap', public.build_bootstrap_json(v_teacher.id));
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.teacher_send_weekly_evaluations(
+  p_token TEXT,
+  p_audience TEXT DEFAULT 'parent_and_student'
+)
+RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER AS $$
+DECLARE
+  v_teacher public.users%ROWTYPE := public.require_teacher(p_token);
+  v_student RECORD;
+  v_entry RECORD;
+  v_summary TEXT;
+  v_label TEXT;
+  v_sent INT := 0;
+  v_parent_id TEXT;
+BEGIN
+  FOR v_student IN SELECT id, username, full_name FROM public.users WHERE role = 'student' LOOP
+    v_summary := '';
+    FOR v_entry IN
+      SELECT lc.schedule_id, lc.student_ratings ->> v_student.id AS rating, s.day_of_week, s.start_time
+      FROM public.lesson_completions lc
+      JOIN public.schedules s ON s.id = lc.schedule_id
+      WHERE lc.student_ratings ? v_student.id
+      ORDER BY s.start_time ASC
+    LOOP
+      v_label := CASE v_entry.rating
+        WHEN 'pis' THEN 'Pis'
+        WHEN 'orta' THEN 'Orta'
+        WHEN 'yaxsi' THEN 'Yaxşı'
+        WHEN 'ela' THEN 'Əla'
+        ELSE v_entry.rating
+      END;
+      IF v_summary <> '' THEN v_summary := v_summary || ', '; END IF;
+      v_summary := v_summary || v_entry.day_of_week || ' (' || v_entry.start_time || '): ' || v_label;
+    END LOOP;
+
+    IF v_summary <> '' THEN
+      FOR v_parent_id IN SELECT parent_id FROM public.parent_students WHERE student_id = v_student.id LOOP
+        PERFORM public.push_notification(
+          v_parent_id,
+          'Həftəlik dərs qiymətləndirməsi — ' || COALESCE(NULLIF(v_student.full_name, ''), v_student.username),
+          v_summary,
+          'system'
+        );
+        v_sent := v_sent + 1;
+      END LOOP;
+
+      IF p_audience = 'parent_and_student' THEN
+        PERFORM public.push_notification(
+          v_student.id,
+          'Həftəlik dərs qiymətləndirməniz',
+          v_summary,
+          'system'
+        );
+        v_sent := v_sent + 1;
+      END IF;
+    END IF;
+  END LOOP;
+
+  RETURN jsonb_build_object('ok', TRUE, 'sentCount', v_sent, 'bootstrap', public.build_bootstrap_json(v_teacher.id));
 END;
 $$;
 
@@ -1650,7 +1854,12 @@ BEGIN
           ELSE GREATEST(5, LEAST(600, round((p_payload->>'standardLessonDurationMin')::NUMERIC)::INT))
         END
       ELSE standard_lesson_duration_min
-    END
+    END,
+    reference_day_key = CASE WHEN p_payload ? 'referenceDayKey' THEN NULLIF(trim(COALESCE(p_payload->>'referenceDayKey', '')), '') ELSE reference_day_key END,
+    reference_day_set_at = CASE WHEN p_payload ? 'referenceDaySetAt' THEN NULLIF(p_payload->>'referenceDaySetAt', '')::TIMESTAMPTZ ELSE reference_day_set_at END,
+    auto_reset_enabled = CASE WHEN p_payload ? 'autoResetEnabled' THEN COALESCE((p_payload->>'autoResetEnabled')::BOOLEAN, FALSE) ELSE auto_reset_enabled END,
+    auto_reset_day = CASE WHEN p_payload ? 'autoResetDay' THEN NULLIF(trim(COALESCE(p_payload->>'autoResetDay', '')), '') ELSE auto_reset_day END,
+    auto_reset_time = CASE WHEN p_payload ? 'autoResetTime' THEN NULLIF(trim(COALESCE(p_payload->>'autoResetTime', '')), '') ELSE auto_reset_time END
   WHERE id = 1;
   RETURN jsonb_build_object('ok', TRUE, 'bootstrap', public.build_bootstrap_json(v_teacher.id));
 END;
@@ -1735,7 +1944,8 @@ ALTER TABLE public.exams             ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.exam_results      ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.payments          ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.notifications     ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.chat_messages     ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.chat_messages      ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.lesson_completions ENABLE ROW LEVEL SECURITY;
 
 GRANT EXECUTE ON FUNCTION public.get_login_state() TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.auth_gmail_check(TEXT, TEXT, TEXT) TO anon, authenticated;
@@ -1760,7 +1970,12 @@ GRANT EXECUTE ON FUNCTION public.teacher_reset_first_login(TEXT, TEXT) TO anon, 
 GRANT EXECUTE ON FUNCTION public.teacher_reset_all_first_login(TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.teacher_mark_paid(TEXT, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.teacher_create_group(TEXT, TEXT, TEXT, TEXT[], INTEGER, JSONB) TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.teacher_update_group(TEXT, TEXT, TEXT[], INTEGER, BOOLEAN) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.teacher_update_group(TEXT, TEXT, TEXT[], INTEGER, BOOLEAN, TEXT, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.teacher_delete_group(TEXT, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.teacher_toggle_lesson_done(TEXT, TEXT, BOOLEAN) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.teacher_rate_lesson_student(TEXT, TEXT, TEXT, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.teacher_reset_lessons(TEXT, BOOLEAN) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.teacher_send_weekly_evaluations(TEXT, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.teacher_create_schedule(TEXT, JSONB) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.teacher_delete_schedule(TEXT, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.teacher_create_exam(TEXT, JSONB) TO anon, authenticated;

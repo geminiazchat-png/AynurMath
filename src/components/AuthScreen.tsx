@@ -294,7 +294,23 @@ export function AuthScreen({ onSuccess }: AuthScreenProps) {
       setMemoryToken(data.token);
       onSuccess(data.bootstrap, data.token, data.keepSignedIn);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'İlk giriş alınmadı.');
+      const msg = err instanceof Error ? err.message : 'İlk giriş alınmadı.';
+      const alreadyUsed =
+        /artıq\s+istifadə\s+olunub|ilk\s+giriş\s+haqqı/i.test(msg);
+      if (alreadyUsed) {
+        try {
+          window.localStorage.setItem(FIRST_LOGIN_KEY, 'true');
+        } catch {
+          // ignore storage errors
+        }
+        setFirstLoginUsed(true);
+        setMethod('gmail');
+        const cleanedUser = stripSpaces(firstUsername);
+        if (cleanedUser && !phoneUsername) {
+          setPhoneUsername(cleanedUser);
+        }
+      }
+      setError(msg);
     } finally {
       setLoading(false);
     }
@@ -797,17 +813,19 @@ export function AuthScreen({ onSuccess }: AuthScreenProps) {
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between text-xs text-[#556C8F]">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#556C8F]">
                       <span className="font-mono tabular-nums">
-                        Qalan vaxt: {mm}:{ss}
+                        Qalan vaxt: {mm}:{ss} · Göndərmə: {otpMeta.otpSendsUsed}/{otpMeta.otpSendsMax}
                       </span>
                       <button
                         type="button"
-                        disabled={loading}
+                        disabled={loading || otpMeta.otpSendsUsed >= otpMeta.otpSendsMax}
                         onClick={handleSendOtp}
-                        className="font-medium text-[#1D63ED] hover:underline cursor-pointer"
+                        className="font-medium text-[#1D63ED] hover:underline disabled:text-slate-400 disabled:no-underline disabled:cursor-not-allowed cursor-pointer"
                       >
-                        Kodu yenidən göndər
+                        {otpMeta.otpSendsUsed >= otpMeta.otpSendsMax
+                          ? 'Limit doldu (2/2)'
+                          : 'Kodu yenidən göndər'}
                       </button>
                     </div>
 

@@ -140,6 +140,8 @@ export interface SendOtpResult {
   serviceId: string;
   templateId: string;
   emailSent: boolean;
+  otpSendsUsed: number;
+  otpSendsMax: number;
 }
 
 export async function authSendOtp(
@@ -161,6 +163,8 @@ export async function authSendOtp(
     passcode: string;
     expiresAt: number;
     timeLabel: string;
+    otpSendsUsed?: number;
+    otpSendsMax?: number;
   }>('auth_create_otp', {
     p_portal: portal,
     p_email: email,
@@ -207,6 +211,8 @@ export async function authSendOtp(
     serviceId: EMAILJS_SERVICE_ID,
     templateId: EMAILJS_TEMPLATE_ID,
     emailSent: true,
+    otpSendsUsed: created.otpSendsUsed ?? 1,
+    otpSendsMax: created.otpSendsMax ?? 2,
   };
 }
 
@@ -472,12 +478,22 @@ export async function teacherCreateGroup(payload: {
   name: string;
   description: string;
   studentIds: string[];
+  durationMinutes?: number | null;
+  initialLessons?: Array<{
+    dayOfWeek: string;
+    startTime: string;
+    endTime: string;
+    topic?: string;
+    room?: string;
+  }>;
 }): Promise<{ ok: boolean; bootstrap: BootstrapPayload }> {
   const res = await rpc<{ ok: boolean; bootstrap: BootstrapPayload }>('teacher_create_group', {
     p_token: requireToken(),
     p_name: payload.name,
     p_description: payload.description,
     p_student_ids: payload.studentIds,
+    p_duration_minutes: payload.durationMinutes ?? null,
+    p_initial_lessons: payload.initialLessons ?? [],
   });
   notifyRealtimeSync();
   return res;
@@ -485,12 +501,15 @@ export async function teacherCreateGroup(payload: {
 
 export async function teacherUpdateGroup(
   groupId: string,
-  studentIds: string[]
+  studentIds: string[] | null,
+  opts?: { durationMinutes?: number | null; clearDuration?: boolean }
 ): Promise<{ ok: boolean; bootstrap: BootstrapPayload }> {
   const res = await rpc<{ ok: boolean; bootstrap: BootstrapPayload }>('teacher_update_group', {
     p_token: requireToken(),
     p_group_id: groupId,
     p_student_ids: studentIds,
+    p_duration_minutes: opts?.durationMinutes ?? null,
+    p_clear_duration: Boolean(opts?.clearDuration),
   });
   notifyRealtimeSync();
   return res;

@@ -81,6 +81,8 @@ export interface PublicUser {
   updatedAt: string;
 }
 
+export type DayLabelMode = 'names' | 'numbers';
+
 export interface AppSettings {
   m10Number: string;
   cardNumber: string;
@@ -91,6 +93,8 @@ export interface AppSettings {
   standardDueDate: string; // computed current-month YYYY-MM-DD
   graceAmount: number;
   graceUnit: GraceUnit;
+  dayLabelMode: DayLabelMode;
+  standardLessonDurationMin: number | null; // null = manual start/end per lesson
   firstLoginResetVersion: number;
   updatedAt: string;
 }
@@ -100,17 +104,19 @@ export interface StudyGroup {
   name: string;
   description: string;
   studentIds: string[];
+  durationMinutes: number | null; // optional override per group
   createdAt: string;
 }
 
 export interface ScheduleEntry {
   id: string;
   groupId: string;
-  dayOfWeek: string; // Bazar ertəsi, ...
+  dayOfWeek: string; // canonical key e.g. 'Bazar ertəsi'
   startTime: string; // HH:MM
   endTime: string;   // HH:MM
   topic: string;
   room: string;
+  isExtra: boolean;
   studentIds: string[];
   createdAt: string;
 }
@@ -244,6 +250,39 @@ export const DAYS_OF_WEEK = [
   'Şənbə',
   'Bazar',
 ];
+
+export const DAYS_OF_WEEK_NUMBERS: Record<string, string> = {
+  'Bazar ertəsi': '1-ci gün',
+  'Çərşənbə axşamı': '2-ci gün',
+  'Çərşənbə': '3-cü gün',
+  'Cümə axşamı': '4-cü gün',
+  'Cümə': '5-ci gün',
+  'Şənbə': '6-cı gün',
+  'Bazar': '7-ci gün',
+};
+
+export function formatDayLabel(dayKey: string, mode: DayLabelMode = 'names'): string {
+  if (mode === 'numbers') {
+    if (DAYS_OF_WEEK_NUMBERS[dayKey]) return DAYS_OF_WEEK_NUMBERS[dayKey];
+    return dayKey;
+  }
+  const reverse = Object.entries(DAYS_OF_WEEK_NUMBERS).find(([, num]) => num === dayKey);
+  return reverse ? reverse[0] : dayKey;
+}
+
+export function computeEndTimeHHMM(startHHMM: string, durationMinutes: number): string {
+  const m = startHHMM.match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return startHHMM;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (!Number.isFinite(h) || !Number.isFinite(min) || !Number.isFinite(durationMinutes)) {
+    return startHHMM;
+  }
+  const total = ((h * 60 + min + Math.round(durationMinutes)) % 1440 + 1440) % 1440;
+  const outH = String(Math.floor(total / 60)).padStart(2, '0');
+  const outM = String(total % 60).padStart(2, '0');
+  return `${outH}:${outM}`;
+}
 
 /**
  * Formats phone digits strictly as xx-xxx-xx-xx (9 digits max, e.g. 60-579-65-91)

@@ -1318,6 +1318,10 @@ app.post('/api/teacher/groups', requireTeacher, (req: AuthedRequest, res) => {
     name,
     description,
     studentIds,
+    durationMinutes:
+      req.body?.durationMinutes === null || req.body?.durationMinutes === '' || req.body?.durationMinutes === undefined
+        ? null
+        : Math.max(5, Math.min(600, Math.round(Number(req.body.durationMinutes) || 90))),
     createdAt: new Date().toISOString(),
   };
   store.db.groups.unshift(grp);
@@ -1388,6 +1392,7 @@ app.post('/api/teacher/schedules', requireTeacher, (req: AuthedRequest, res) => 
     endTime,
     topic,
     room,
+    isExtra: Boolean(req.body?.isExtra),
     studentIds,
     createdAt: new Date().toISOString(),
   };

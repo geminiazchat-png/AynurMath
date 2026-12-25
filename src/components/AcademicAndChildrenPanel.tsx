@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { Calendar, CheckCircle2, ClipboardList, Trash2, UserPlus } from 'lucide-react';
-import type { BootstrapPayload } from '../shared/types';
-import { stripSpaces } from '../shared/types';
+import { formatDayLabel, stripSpaces, type BootstrapPayload } from '../shared/types';
 import { blockSpaceKey } from '../lib/api';
 import { parentLinkStudent, parentUnlinkStudent } from '../lib/supabaseService';
 import { Avatar } from './Avatar';
@@ -177,7 +176,14 @@ export function AcademicAndChildrenPanel({
                 return (
                   <div key={s.id} className="px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <div>
-                      <div className="text-sm font-bold text-[#0F1F3D]">{s.dayOfWeek}</div>
+                      <div className="text-sm font-bold text-[#0F1F3D] flex flex-wrap items-center gap-2">
+                        <span>{formatDayLabel(s.dayOfWeek, data.settings.dayLabelMode)}</span>
+                        {s.isExtra && (
+                          <span className="text-[11px] font-semibold text-[#1D63ED] bg-[#EFF5FF] px-2 py-0.5 rounded-md">
+                            Əlavə hazırlıq
+                          </span>
+                        )}
+                      </div>
                       <div className="text-xs text-[#556C8F] mt-0.5">
                         {grp?.name || 'Riyaziyyat qrupu'}
                         {s.topic ? ` · ${s.topic}` : ''}

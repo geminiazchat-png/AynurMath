@@ -142,6 +142,8 @@ function buildSeedDatabase(): DatabaseSchema {
     standardDueDate: defaultDueDateString(1),
     graceAmount: 3,
     graceUnit: 'gun',
+    dayLabelMode: 'names',
+    standardLessonDurationMin: null,
     firstLoginResetVersion: 1,
     updatedAt: nowIso,
   };
@@ -151,8 +153,9 @@ function buildSeedDatabase(): DatabaseSchema {
     {
       id: defaultGroupId,
       name: '9-cu sinif Buraxılış',
-      description: 'Həftədə 3 dəfə riyaziyyat hazırlığı və sınaqlar',
+      description: 'Həftədə 2 dəfə riyaziyyat hazırlığı və sınaqlar',
       studentIds: [],
+      durationMinutes: null,
       createdAt: nowIso,
     },
   ];
@@ -166,6 +169,7 @@ function buildSeedDatabase(): DatabaseSchema {
       endTime: '16:30',
       topic: 'Tənliklər və bərabərsizliklər',
       room: 'Əsas otaq',
+      isExtra: false,
       studentIds: [],
       createdAt: nowIso,
     },
@@ -177,6 +181,7 @@ function buildSeedDatabase(): DatabaseSchema {
       endTime: '16:30',
       topic: 'Funksiyalar və qrafiklər',
       room: 'Əsas otaq',
+      isExtra: false,
       studentIds: [],
       createdAt: nowIso,
     },
@@ -188,6 +193,7 @@ function buildSeedDatabase(): DatabaseSchema {
       endTime: '16:30',
       topic: 'Həftəlik sınaq təhlili',
       room: 'Əsas otaq',
+      isExtra: false,
       studentIds: [],
       createdAt: nowIso,
     },
@@ -243,6 +249,26 @@ class DataStore {
           if (typeof this.db.settings.firstLoginResetVersion !== 'number') {
             this.db.settings.firstLoginResetVersion = 1;
             migrated = true;
+          }
+          if (this.db.settings.dayLabelMode !== 'names' && this.db.settings.dayLabelMode !== 'numbers') {
+            this.db.settings.dayLabelMode = 'names';
+            migrated = true;
+          }
+          if (this.db.settings.standardLessonDurationMin === undefined) {
+            this.db.settings.standardLessonDurationMin = null;
+            migrated = true;
+          }
+          for (const g of this.db.groups) {
+            if (g.durationMinutes === undefined) {
+              g.durationMinutes = null;
+              migrated = true;
+            }
+          }
+          for (const s of this.db.schedules) {
+            if (typeof s.isExtra !== 'boolean') {
+              s.isExtra = false;
+              migrated = true;
+            }
           }
           if (migrated) this.save();
           this.cleanupExpiredSessions();

@@ -22,10 +22,13 @@ import {
   DEFAULT_AVATAR_URL,
   GRACE_UNIT_LABELS,
   type BootstrapPayload,
+  type DayLabelMode,
   type ExamAudience,
   type ExamShareMode,
   type GraceUnit,
   type PublicUser,
+  computeEndTimeHHMM,
+  formatDayLabel,
   formatPhoneAZ,
   stripSpaces,
 } from '../shared/types';
@@ -93,12 +96,29 @@ export function TeacherPanel({ section, data, onSync }: TeacherPanelProps) {
   const [groupName, setGroupName] = useState('');
   const [groupDesc, setGroupDesc] = useState('');
   const [groupStudentIds, setGroupStudentIds] = useState<string[]>([]);
+  const [groupDuration, setGroupDuration] = useState('');
+  const [g1Day, setG1Day] = useState(DAYS_OF_WEEK[0]);
+  const [g1Start, setG1Start] = useState('15:00');
+  const [g1End, setG1End] = useState('16:30');
+  const [g2Day, setG2Day] = useState(DAYS_OF_WEEK[2]);
+  const [g2Start, setG2Start] = useState('15:00');
+  const [g2End, setG2End] = useState('16:30');
+
   const [schGroupId, setSchGroupId] = useState(data.groups[0]?.id || '');
   const [schDay, setSchDay] = useState(DAYS_OF_WEEK[0]);
   const [schStart, setSchStart] = useState('15:00');
   const [schEnd, setSchEnd] = useState('16:30');
   const [schTopic, setSchTopic] = useState('');
   const [schRoom, setSchRoom] = useState('');
+
+  // Extra preparation lesson state
+  const [showExtraForm, setShowExtraForm] = useState(false);
+  const [extraGroupId, setExtraGroupId] = useState(data.groups[0]?.id || '');
+  const [extraDay, setExtraDay] = useState(DAYS_OF_WEEK[5]);
+  const [extraStart, setExtraStart] = useState('12:00');
+  const [extraEnd, setExtraEnd] = useState('13:30');
+  const [extraTopic, setExtraTopic] = useState('');
+  const [extraRoom, setExtraRoom] = useState('');
 
   // --- Exams state ---
   const [examTitle, setExamTitle] = useState('');
@@ -327,21 +347,92 @@ export function TeacherPanel({ section, data, onSync }: TeacherPanelProps) {
     }
   }
 
+  // --- Helpers: Day format & effective lesson duration ---
+  const dayMode: DayLabelMode = data.settings.dayLabelMode || 'names';
+  const standardDuration =
+    data.settings.standardLessonDurationMin && data.settings.standardLessonDurationMin > 0
+      ? data.settings.standardLessonDurationMin
+      : null;
+
+  function getEffectiveDuration(groupId: string): number | null {
+    const g = data.groups.find((x) => x.id === groupId);
+    if (g && g.durationMinutes && g.durationMinutes > 0) return g.durationMinutes;
+    return standardDuration;
+  }
+
+  const parsedGroupDuration =
+    groupDuration.trim() !== '' && Number.isFinite(Number(groupDuration)) && Number(groupDuration) >= 5
+      ? Math.min(600, Math.round(Number(groupDuration)))
+      : null;
+  const effectiveNewGroupDuration = parsedGroupDuration ?? standardDuration;
+
+  const g1EffectiveEnd = effectiveNewGroupDuration
+    ? computeEndTimeHHMM(g1Start, effectiveNewGroupDuration)
+    : g1End;
+  const g2EffectiveEnd = effectiveNewGroupDuration
+    ? computeEndTimeHHMM(g2Start, effectiveNewGroupDuration)
+    : g2End;
+
+  const activeSchGroupId = schGroupId || data.groups[0]?.id || '';
+  const schDuration = getEffectiveDuration(activeSchGroupId);
+  const schEffectiveEnd = schDuration ? computeEndTimeHHMM(schStart, schDuration) : schEnd;
+
+  const activeExtraGroupId = extraGroupId || data.groups[0]?.id || '';
+  const extraDuration = getEffectiveDuration(activeExtraGroupId);
+  const extraEffectiveEnd = extraDuration ? computeEndTimeHHMM(extraStart, extraDuration) : extraEnd;
+
+  async function handleChangeDayLabelMode(mode: DayLabelMode) {
+    setFeedback(null);
+    try {
+      const res = await teacherUpdateSettings({ dayLabelMode: mode });
+      onSync(res.bootstrap);
+      showOk(
+        mode === 'numbers'
+          ? 'Gün görünüşü dəyişdirildi: 1-ci gün, 2-ci gün...'
+          : 'Gün görünüşü dəyişdirildi: Həftə adları (Bazar ertəsi, Çərşənbə...).'
+      );
+    } catch (err) {
+      showErr(err);
+    }
+  }
+
   // --- Handlers: Groups & Schedules ---
   async function handleCreateGroup(e: React.FormEvent) {
     e.preventDefault();
     setFeedback(null);
+    if (!g1Start || !g1EffectiveEnd || !g2Start || !g2EffectiveEnd) {
+      setFeedback({ type: 'err', text: 'Hər iki hazırlığın başlanğıc və bitiş vaxtını qeyd edin.' });
+      return;
+    }
     try {
       const res = await teacherCreateGroup({
         name: groupName,
         description: groupDesc,
         studentIds: groupStudentIds,
+        durationMinutes: parsedGroupDuration,
+        initialLessons: [
+          {
+            dayOfWeek: g1Day,
+            startTime: g1Start,
+            endTime: g1EffectiveEnd,
+            topic: '1-ci hazırlıq',
+            room: '',
+          },
+          {
+            dayOfWeek: g2Day,
+            startTime: g2Start,
+            endTime: g2EffectiveEnd,
+            topic: '2-ci hazırlıq',
+            room: '',
+          },
+        ],
       });
       onSync(res.bootstrap);
       setGroupName('');
       setGroupDesc('');
       setGroupStudentIds([]);
-      showOk('Qrup yaradıldı.');
+      setGroupDuration('');
+      showOk('Qrup və həftədə 2 hazırlıq dərsi yaradıldı.');
     } catch (err) {
       showErr(err);
     }
@@ -362,20 +453,61 @@ export function TeacherPanel({ section, data, onSync }: TeacherPanelProps) {
   async function handleCreateSchedule(e: React.FormEvent) {
     e.preventDefault();
     setFeedback(null);
+    if (!activeSchGroupId) {
+      setFeedback({ type: 'err', text: 'Əvvəl qrup yaradın.' });
+      return;
+    }
+    if (!schStart || !schEffectiveEnd) {
+      setFeedback({ type: 'err', text: 'Başlanğıc və bitiş vaxtını qeyd edin.' });
+      return;
+    }
     try {
       const res = await teacherCreateSchedule({
-        groupId: schGroupId,
+        groupId: activeSchGroupId,
         dayOfWeek: schDay,
         startTime: schStart,
-        endTime: schEnd,
+        endTime: schEffectiveEnd,
         topic: schTopic,
         room: schRoom,
+        isExtra: false,
         studentIds: [],
       });
       onSync(res.bootstrap);
       setSchTopic('');
       setSchRoom('');
       showOk('Dərs cədvəli əlavə edildi.');
+    } catch (err) {
+      showErr(err);
+    }
+  }
+
+  async function handleCreateExtraSchedule(e: React.FormEvent) {
+    e.preventDefault();
+    setFeedback(null);
+    if (!activeExtraGroupId) {
+      setFeedback({ type: 'err', text: 'Əvvəl qrup yaradın.' });
+      return;
+    }
+    if (!extraStart || !extraEffectiveEnd) {
+      setFeedback({ type: 'err', text: 'Başlanğıc və bitiş vaxtını qeyd edin.' });
+      return;
+    }
+    try {
+      const res = await teacherCreateSchedule({
+        groupId: activeExtraGroupId,
+        dayOfWeek: extraDay,
+        startTime: extraStart,
+        endTime: extraEffectiveEnd,
+        topic: extraTopic.trim() || 'Əlavə hazırlıq',
+        room: extraRoom,
+        isExtra: true,
+        studentIds: [],
+      });
+      onSync(res.bootstrap);
+      setExtraTopic('');
+      setExtraRoom('');
+      setShowExtraForm(false);
+      showOk('Əlavə hazırlıq cədvələ əlavə edildi.');
     } catch (err) {
       showErr(err);
     }
@@ -836,198 +968,545 @@ export function TeacherPanel({ section, data, onSync }: TeacherPanelProps) {
 
       {/* ==================== GROUPS & SCHEDULES SECTION ==================== */}
       {section === 'groups' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          {/* Create Group */}
-          <div className="lg:col-span-5 space-y-6">
-            <form
-              onSubmit={handleCreateGroup}
-              className="bg-white border border-[#DCE7F5] rounded-2xl p-6 space-y-4"
+        <div className="space-y-6">
+          {/* Weekday display mode selector + Extra lesson trigger */}
+          <div className="bg-white border border-[#DCE7F5] rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+              <span className="text-xs font-semibold text-[#556C8F] whitespace-nowrap">
+                Həftənin günlərinin görünüşü:
+              </span>
+              <div className="inline-flex p-1 rounded-xl bg-[#F1F6FD] border border-[#DCE7F5]">
+                <button
+                  type="button"
+                  onClick={() => handleChangeDayLabelMode('names')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                    dayMode === 'names'
+                      ? 'bg-white text-[#1D63ED] border border-[#DCE7F5]'
+                      : 'text-[#556C8F] hover:text-[#0F1F3D]'
+                  }`}
+                >
+                  Həftə adları (Çərşənbə, Bazar)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleChangeDayLabelMode('numbers')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                    dayMode === 'numbers'
+                      ? 'bg-white text-[#1D63ED] border border-[#DCE7F5]'
+                      : 'text-[#556C8F] hover:text-[#0F1F3D]'
+                  }`}
+                >
+                  1-ci gün, 2-ci gün...
+                </button>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setExtraGroupId(data.groups[0]?.id || '');
+                setShowExtraForm((prev) => !prev);
+              }}
+              className={`px-4 py-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer ${
+                showExtraForm
+                  ? 'bg-[#EFF5FF] text-[#1D63ED] border border-[#1D63ED]'
+                  : 'bg-[#1D63ED] hover:bg-[#1650C4] text-white'
+              }`}
             >
-              <h3 className="text-base font-bold text-[#0F1F3D]">Yeni qrup yarat</h3>
-              <input
-                type="text"
-                required
-                value={groupName}
-                onChange={(e) => setGroupName(e.target.value)}
-                placeholder="Məs: 11-ci sinif Buraxılış"
-                className="w-full px-4 py-2.5 rounded-xl border border-[#CEDCEE] bg-[#FBFDFF] text-sm"
-              />
-              <input
-                type="text"
-                value={groupDesc}
-                onChange={(e) => setGroupDesc(e.target.value)}
-                placeholder="Qısa qeyd"
-                className="w-full px-4 py-2.5 rounded-xl border border-[#CEDCEE] bg-[#FBFDFF] text-sm"
-              />
-              {students.length > 0 && (
+              <Plus className="w-4 h-4" />
+              {showExtraForm ? 'Əlavə hazırlıq formasını bağla' : 'Əlavə hazırlıq əlavə et'}
+            </button>
+          </div>
+
+          {/* Dedicated Extra Preparation Form */}
+          {showExtraForm && (
+            <form
+              onSubmit={handleCreateExtraSchedule}
+              className="bg-[#F8FBFF] border border-[#BFDBFE] rounded-2xl p-6 space-y-4"
+            >
+              <div className="flex items-center justify-between gap-2">
                 <div>
-                  <div className="text-xs font-medium text-[#556C8F] mb-2">Şagirdləri seçin</div>
-                  <div className="flex flex-wrap gap-2">
-                    {students.map((st) => {
-                      const active = groupStudentIds.includes(st.id);
-                      return (
-                        <button
-                          key={st.id}
-                          type="button"
-                          onClick={() =>
-                            setGroupStudentIds((prev) =>
-                              prev.includes(st.id)
-                                ? prev.filter((x) => x !== st.id)
-                                : [...prev, st.id]
-                            )
-                          }
-                          className={`px-3 py-1.5 rounded-lg text-xs font-medium border cursor-pointer ${
-                            active
-                              ? 'bg-[#1D63ED] border-[#1D63ED] text-white'
-                              : 'bg-[#F8FBFF] border-[#DCE7F5] text-[#385073]'
-                          }`}
-                        >
-                          {st.fullName || st.username}
-                        </button>
-                      );
-                    })}
-                  </div>
+                  <h3 className="text-base font-bold text-[#0F1F3D] flex items-center gap-2">
+                    <CalendarPlus className="w-5 h-5 text-[#1D63ED]" />
+                    Əlavə hazırlıq əlavə et
+                  </h3>
+                  <p className="text-xs text-[#647B9E] mt-0.5">
+                    Qrup, gün və saatı seçin. Qrupun müddəti təyin edilibsə bitiş vaxtı avtomatik hesablanır.
+                  </p>
                 </div>
-              )}
+                <button
+                  type="button"
+                  onClick={() => setShowExtraForm(false)}
+                  className="p-1.5 rounded-lg text-[#556C8F] hover:bg-white cursor-pointer"
+                  title="Bağla"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <div>
+                  <label className="block text-[11px] font-medium text-[#556C8F] mb-1">Qrup</label>
+                  <select
+                    value={activeExtraGroupId}
+                    onChange={(e) => setExtraGroupId(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#CEDCEE] bg-white text-sm"
+                  >
+                    {data.groups.map((g) => (
+                      <option key={g.id} value={g.id}>
+                        {g.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-[#556C8F] mb-1">Gün</label>
+                  <select
+                    value={extraDay}
+                    onChange={(e) => setExtraDay(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#CEDCEE] bg-white text-sm"
+                  >
+                    {DAYS_OF_WEEK.map((d) => (
+                      <option key={d} value={d}>
+                        {formatDayLabel(d, dayMode)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-[#556C8F] mb-1">Başlanğıc vaxtı</label>
+                  <input
+                    type="time"
+                    required
+                    value={extraStart}
+                    onChange={(e) => setExtraStart(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#CEDCEE] bg-white text-sm font-mono tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-[#556C8F] mb-1">
+                    Bitiş vaxtı {extraDuration ? `(${extraDuration} dəq · avtomatik)` : ''}
+                  </label>
+                  <input
+                    type="time"
+                    required
+                    disabled={Boolean(extraDuration)}
+                    value={extraEffectiveEnd}
+                    onChange={(e) => setExtraEnd(e.target.value)}
+                    className={`w-full px-3.5 py-2.5 rounded-xl border text-sm font-mono tabular-nums ${
+                      extraDuration
+                        ? 'bg-slate-100 border-slate-200 text-slate-500 cursor-not-allowed'
+                        : 'bg-white border-[#CEDCEE]'
+                    }`}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <input
+                  type="text"
+                  value={extraTopic}
+                  onChange={(e) => setExtraTopic(e.target.value)}
+                  placeholder="Mövzu / Qeyd (boş qalsa: Əlavə hazırlıq)"
+                  className="px-3.5 py-2.5 rounded-xl border border-[#CEDCEE] bg-white text-sm"
+                />
+                <input
+                  type="text"
+                  value={extraRoom}
+                  onChange={(e) => setExtraRoom(e.target.value)}
+                  placeholder="Otaq / Link"
+                  className="px-3.5 py-2.5 rounded-xl border border-[#CEDCEE] bg-white text-sm"
+                />
+              </div>
+
               <button
                 type="submit"
                 className="px-5 py-2.5 rounded-xl bg-[#1D63ED] hover:bg-[#1650C4] text-white text-sm font-semibold cursor-pointer"
               >
-                Qrup əlavə et
+                Əlavə hazırlığı təsdiqlə
               </button>
             </form>
+          )}
 
-            {/* Groups List */}
-            <div className="bg-white border border-[#DCE7F5] rounded-2xl p-6 space-y-4">
-              <h3 className="text-base font-bold text-[#0F1F3D]">Mövcud qruplar</h3>
-              {data.groups.map((grp) => (
-                <div key={grp.id} className="p-4 rounded-xl bg-[#F8FBFF] border border-[#E6EFFA] space-y-3">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            {/* Create Group with 2 weekly lessons */}
+            <div className="lg:col-span-5 space-y-6">
+              <form
+                onSubmit={handleCreateGroup}
+                className="bg-white border border-[#DCE7F5] rounded-2xl p-6 space-y-4"
+              >
+                <div>
+                  <h3 className="text-base font-bold text-[#0F1F3D]">Yeni qrup yarat</h3>
+                  <p className="text-xs text-[#647B9E] mt-0.5">
+                    Şagirdləri seçdikdən sonra həftədə 2 hazırlıq gününü və saatlarını qeyd edin.
+                  </p>
+                </div>
+
+                <input
+                  type="text"
+                  required
+                  value={groupName}
+                  onChange={(e) => setGroupName(e.target.value)}
+                  placeholder="Məs: 11-ci sinif Buraxılış"
+                  className="w-full px-4 py-2.5 rounded-xl border border-[#CEDCEE] bg-[#FBFDFF] text-sm"
+                />
+                <input
+                  type="text"
+                  value={groupDesc}
+                  onChange={(e) => setGroupDesc(e.target.value)}
+                  placeholder="Qısa qeyd"
+                  className="w-full px-4 py-2.5 rounded-xl border border-[#CEDCEE] bg-[#FBFDFF] text-sm"
+                />
+
+                <div>
+                  <label className="block text-xs font-medium text-[#556C8F] mb-1">
+                    Hazırlıq müddəti (dəqiqə · istəyə bağlı)
+                  </label>
+                  <input
+                    type="number"
+                    min={5}
+                    max={600}
+                    value={groupDuration}
+                    onChange={(e) => setGroupDuration(e.target.value)}
+                    placeholder={
+                      standardDuration
+                        ? `Standart: ${standardDuration} dəq (boş qalsa tətbiq olunur)`
+                        : 'Boş qalsa bitiş vaxtı əl ilə yazılır'
+                    }
+                    className="w-full px-4 py-2.5 rounded-xl border border-[#CEDCEE] bg-[#FBFDFF] text-sm font-mono tabular-nums"
+                  />
+                </div>
+
+                {students.length > 0 && (
                   <div>
-                    <div className="font-bold text-sm text-[#0F1F3D]">{grp.name}</div>
-                    {grp.description && <div className="text-xs text-[#647B9E]">{grp.description}</div>}
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {students.length === 0 ? (
-                      <span className="text-xs text-[#647B9E]">Əvvəl şagird hesabı yaradın.</span>
-                    ) : (
-                      students.map((st) => {
-                        const inGrp = grp.studentIds.includes(st.id);
+                    <div className="text-xs font-medium text-[#556C8F] mb-2">Şagirdləri seçin</div>
+                    <div className="flex flex-wrap gap-2">
+                      {students.map((st) => {
+                        const active = groupStudentIds.includes(st.id);
                         return (
                           <button
                             key={st.id}
                             type="button"
-                            onClick={() => handleToggleGroupStudent(grp.id, st.id, grp.studentIds)}
-                            className={`px-2.5 py-1 rounded-lg text-xs font-medium border cursor-pointer ${
-                              inGrp
+                            onClick={() =>
+                              setGroupStudentIds((prev) =>
+                                prev.includes(st.id)
+                                  ? prev.filter((x) => x !== st.id)
+                                  : [...prev, st.id]
+                              )
+                            }
+                            className={`px-3 py-1.5 rounded-lg text-xs font-medium border cursor-pointer ${
+                              active
                                 ? 'bg-[#1D63ED] border-[#1D63ED] text-white'
-                                : 'bg-white border-[#DCE7F5] text-[#4A6182]'
+                                : 'bg-[#F8FBFF] border-[#DCE7F5] text-[#385073]'
                             }`}
                           >
                             {st.fullName || st.username}
                           </button>
                         );
-                      })
-                    )}
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* 2 Weekly Preparation Lessons */}
+                <div className="border-t border-[#EDF3FB] pt-4 space-y-3">
+                  <div className="text-xs font-bold text-[#0F1F3D]">
+                    Həftədə 2 hazırlıq (gün və saat)
+                  </div>
+
+                  {/* Lesson 1 */}
+                  <div className="p-3.5 rounded-xl bg-[#F8FBFF] border border-[#E6EFFA] space-y-2.5">
+                    <div className="text-xs font-semibold text-[#1D63ED]">1-ci hazırlıq</div>
+                    <select
+                      value={g1Day}
+                      onChange={(e) => setG1Day(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg border border-[#CEDCEE] bg-white text-xs"
+                    >
+                      {DAYS_OF_WEEK.map((d) => (
+                        <option key={d} value={d}>
+                          {formatDayLabel(d, dayMode)}
+                        </option>
+                      ))}
+                    </select>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[10px] font-medium text-[#647B9E] mb-1">
+                          Başlanğıc
+                        </label>
+                        <input
+                          type="time"
+                          required
+                          value={g1Start}
+                          onChange={(e) => setG1Start(e.target.value)}
+                          className="w-full px-2.5 py-2 rounded-lg border border-[#CEDCEE] bg-white text-xs font-mono tabular-nums"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-medium text-[#647B9E] mb-1">
+                          Bitiş {effectiveNewGroupDuration ? '(avto)' : ''}
+                        </label>
+                        <input
+                          type="time"
+                          required
+                          disabled={Boolean(effectiveNewGroupDuration)}
+                          value={g1EffectiveEnd}
+                          onChange={(e) => setG1End(e.target.value)}
+                          className={`w-full px-2.5 py-2 rounded-lg border text-xs font-mono tabular-nums ${
+                            effectiveNewGroupDuration
+                              ? 'bg-slate-100 border-slate-200 text-slate-500 cursor-not-allowed'
+                              : 'bg-white border-[#CEDCEE]'
+                          }`}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Lesson 2 */}
+                  <div className="p-3.5 rounded-xl bg-[#F8FBFF] border border-[#E6EFFA] space-y-2.5">
+                    <div className="text-xs font-semibold text-[#1D63ED]">2-ci hazırlıq</div>
+                    <select
+                      value={g2Day}
+                      onChange={(e) => setG2Day(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg border border-[#CEDCEE] bg-white text-xs"
+                    >
+                      {DAYS_OF_WEEK.map((d) => (
+                        <option key={d} value={d}>
+                          {formatDayLabel(d, dayMode)}
+                        </option>
+                      ))}
+                    </select>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[10px] font-medium text-[#647B9E] mb-1">
+                          Başlanğıc
+                        </label>
+                        <input
+                          type="time"
+                          required
+                          value={g2Start}
+                          onChange={(e) => setG2Start(e.target.value)}
+                          className="w-full px-2.5 py-2 rounded-lg border border-[#CEDCEE] bg-white text-xs font-mono tabular-nums"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-medium text-[#647B9E] mb-1">
+                          Bitiş {effectiveNewGroupDuration ? '(avto)' : ''}
+                        </label>
+                        <input
+                          type="time"
+                          required
+                          disabled={Boolean(effectiveNewGroupDuration)}
+                          value={g2EffectiveEnd}
+                          onChange={(e) => setG2End(e.target.value)}
+                          className={`w-full px-2.5 py-2 rounded-lg border text-xs font-mono tabular-nums ${
+                            effectiveNewGroupDuration
+                              ? 'bg-slate-100 border-slate-200 text-slate-500 cursor-not-allowed'
+                              : 'bg-white border-[#CEDCEE]'
+                          }`}
+                        />
+                      </div>
+                    </div>
                   </div>
                 </div>
-              ))}
-            </div>
-          </div>
 
-          {/* Preparation Schedule */}
-          <div className="lg:col-span-7 space-y-6">
-            <form
-              onSubmit={handleCreateSchedule}
-              className="bg-white border border-[#DCE7F5] rounded-2xl p-6 space-y-4"
-            >
-              <h3 className="text-base font-bold text-[#0F1F3D] flex items-center gap-2">
-                <CalendarPlus className="w-5 h-5 text-[#1D63ED]" />
-                Hazırlıq cədvəli əlavə et
-              </h3>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <select
-                  value={schGroupId}
-                  onChange={(e) => setSchGroupId(e.target.value)}
-                  className="px-3.5 py-2.5 rounded-xl border border-[#CEDCEE] bg-[#FBFDFF] text-sm"
+                <button
+                  type="submit"
+                  className="w-full px-5 py-2.5 rounded-xl bg-[#1D63ED] hover:bg-[#1650C4] text-white text-sm font-semibold cursor-pointer"
                 >
-                  {data.groups.map((g) => (
-                    <option key={g.id} value={g.id}>{g.name}</option>
-                  ))}
-                </select>
-                <select
-                  value={schDay}
-                  onChange={(e) => setSchDay(e.target.value)}
-                  className="px-3.5 py-2.5 rounded-xl border border-[#CEDCEE] bg-[#FBFDFF] text-sm"
-                >
-                  {DAYS_OF_WEEK.map((d) => (
-                    <option key={d} value={d}>{d}</option>
-                  ))}
-                </select>
-                <input
-                  type="time"
-                  required
-                  value={schStart}
-                  onChange={(e) => setSchStart(e.target.value)}
-                  className="px-3.5 py-2.5 rounded-xl border border-[#CEDCEE] bg-[#FBFDFF] text-sm font-mono"
-                />
-                <input
-                  type="time"
-                  required
-                  value={schEnd}
-                  onChange={(e) => setSchEnd(e.target.value)}
-                  className="px-3.5 py-2.5 rounded-xl border border-[#CEDCEE] bg-[#FBFDFF] text-sm font-mono"
-                />
-                <input
-                  type="text"
-                  value={schTopic}
-                  onChange={(e) => setSchTopic(e.target.value)}
-                  placeholder="Mövzu"
-                  className="px-3.5 py-2.5 rounded-xl border border-[#CEDCEE] bg-[#FBFDFF] text-sm"
-                />
-                <input
-                  type="text"
-                  value={schRoom}
-                  onChange={(e) => setSchRoom(e.target.value)}
-                  placeholder="Otaq / Qeyd"
-                  className="px-3.5 py-2.5 rounded-xl border border-[#CEDCEE] bg-[#FBFDFF] text-sm"
-                />
-              </div>
-              <button
-                type="submit"
-                className="px-5 py-2.5 rounded-xl bg-[#1D63ED] hover:bg-[#1650C4] text-white text-sm font-semibold cursor-pointer"
-              >
-                Cədvələ əlavə et
-              </button>
-            </form>
+                  Qrup və 2 hazırlıq əlavə et
+                </button>
+              </form>
 
-            <div className="bg-white border border-[#DCE7F5] rounded-2xl overflow-hidden">
-              <div className="px-6 py-4 border-b border-[#E6EFFA]">
-                <h3 className="text-base font-bold text-[#0F1F3D]">Hazırlıq cədvəli</h3>
-              </div>
-              <div className="divide-y divide-[#EDF3FB]">
-                {data.schedules.map((s) => {
-                  const grp = data.groups.find((g) => g.id === s.groupId);
+              {/* Groups List */}
+              <div className="bg-white border border-[#DCE7F5] rounded-2xl p-6 space-y-4">
+                <h3 className="text-base font-bold text-[#0F1F3D]">Mövcud qruplar</h3>
+                {data.groups.map((grp) => {
+                  const eff = grp.durationMinutes || standardDuration;
                   return (
-                    <div key={s.id} className="px-6 py-4 flex items-center justify-between gap-4">
-                      <div>
-                        <div className="text-sm font-bold text-[#0F1F3D]">
-                          {s.dayOfWeek} · <span className="font-mono text-[#1D63ED] tabular-nums">{s.startTime}–{s.endTime}</span>
+                    <div
+                      key={grp.id}
+                      className="p-4 rounded-xl bg-[#F8FBFF] border border-[#E6EFFA] space-y-3"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="font-bold text-sm text-[#0F1F3D]">{grp.name}</div>
+                          {grp.description && (
+                            <div className="text-xs text-[#647B9E]">{grp.description}</div>
+                          )}
                         </div>
-                        <div className="text-xs text-[#556C8F] mt-0.5">
-                          {grp?.name || 'Ümumi'}{s.topic ? ` · ${s.topic}` : ''}{s.room ? ` · ${s.room}` : ''}
-                        </div>
+                        <span className="text-[11px] font-mono font-medium px-2 py-0.5 rounded-md bg-white border border-[#DCE7F5] text-[#556C8F] whitespace-nowrap tabular-nums">
+                          {grp.durationMinutes
+                            ? `Fərdi: ${grp.durationMinutes} dəq`
+                            : eff
+                            ? `Standart: ${eff} dəq`
+                            : 'Əl ilə vaxt'}
+                        </span>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteSchedule(s.id)}
-                        className="p-2 text-[#B91C1C] hover:bg-[#FEF2F2] rounded-lg cursor-pointer"
-                        title="Sil"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                      <div className="flex flex-wrap gap-1.5">
+                        {students.length === 0 ? (
+                          <span className="text-xs text-[#647B9E]">Əvvəl şagird hesabı yaradın.</span>
+                        ) : (
+                          students.map((st) => {
+                            const inGrp = grp.studentIds.includes(st.id);
+                            return (
+                              <button
+                                key={st.id}
+                                type="button"
+                                onClick={() => handleToggleGroupStudent(grp.id, st.id, grp.studentIds)}
+                                className={`px-2.5 py-1 rounded-lg text-xs font-medium border cursor-pointer ${
+                                  inGrp
+                                    ? 'bg-[#1D63ED] border-[#1D63ED] text-white'
+                                    : 'bg-white border-[#DCE7F5] text-[#4A6182]'
+                                }`}
+                              >
+                                {st.fullName || st.username}
+                              </button>
+                            );
+                          })
+                        )}
+                      </div>
                     </div>
                   );
                 })}
+              </div>
+            </div>
+
+            {/* Preparation Schedule */}
+            <div className="lg:col-span-7 space-y-6">
+              <form
+                onSubmit={handleCreateSchedule}
+                className="bg-white border border-[#DCE7F5] rounded-2xl p-6 space-y-4"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-base font-bold text-[#0F1F3D] flex items-center gap-2">
+                    <CalendarPlus className="w-5 h-5 text-[#1D63ED]" />
+                    Hazırlıq cədvəli əlavə et
+                  </h3>
+                  {schDuration && (
+                    <span className="text-xs font-mono text-[#1D63ED] tabular-nums">
+                      Müddət: {schDuration} dəq (bitiş avtomatik)
+                    </span>
+                  )}
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <select
+                    value={activeSchGroupId}
+                    onChange={(e) => setSchGroupId(e.target.value)}
+                    className="px-3.5 py-2.5 rounded-xl border border-[#CEDCEE] bg-[#FBFDFF] text-sm"
+                  >
+                    {data.groups.map((g) => (
+                      <option key={g.id} value={g.id}>
+                        {g.name}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={schDay}
+                    onChange={(e) => setSchDay(e.target.value)}
+                    className="px-3.5 py-2.5 rounded-xl border border-[#CEDCEE] bg-[#FBFDFF] text-sm"
+                  >
+                    {DAYS_OF_WEEK.map((d) => (
+                      <option key={d} value={d}>
+                        {formatDayLabel(d, dayMode)}
+                      </option>
+                    ))}
+                  </select>
+                  <div>
+                    <label className="block text-[11px] font-medium text-[#647B9E] mb-1">
+                      Başlanğıc vaxtı
+                    </label>
+                    <input
+                      type="time"
+                      required
+                      value={schStart}
+                      onChange={(e) => setSchStart(e.target.value)}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#CEDCEE] bg-[#FBFDFF] text-sm font-mono tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-[#647B9E] mb-1">
+                      Bitiş vaxtı {schDuration ? '(avtomatik)' : ''}
+                    </label>
+                    <input
+                      type="time"
+                      required
+                      disabled={Boolean(schDuration)}
+                      value={schEffectiveEnd}
+                      onChange={(e) => setSchEnd(e.target.value)}
+                      className={`w-full px-3.5 py-2.5 rounded-xl border text-sm font-mono tabular-nums ${
+                        schDuration
+                          ? 'bg-slate-100 border-slate-200 text-slate-500 cursor-not-allowed'
+                          : 'bg-[#FBFDFF] border-[#CEDCEE]'
+                      }`}
+                    />
+                  </div>
+                  <input
+                    type="text"
+                    value={schTopic}
+                    onChange={(e) => setSchTopic(e.target.value)}
+                    placeholder="Mövzu"
+                    className="px-3.5 py-2.5 rounded-xl border border-[#CEDCEE] bg-[#FBFDFF] text-sm"
+                  />
+                  <input
+                    type="text"
+                    value={schRoom}
+                    onChange={(e) => setSchRoom(e.target.value)}
+                    placeholder="Otaq / Qeyd"
+                    className="px-3.5 py-2.5 rounded-xl border border-[#CEDCEE] bg-[#FBFDFF] text-sm"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="px-5 py-2.5 rounded-xl bg-[#1D63ED] hover:bg-[#1650C4] text-white text-sm font-semibold cursor-pointer"
+                >
+                  Cədvələ əlavə et
+                </button>
+              </form>
+
+              <div className="bg-white border border-[#DCE7F5] rounded-2xl overflow-hidden">
+                <div className="px-6 py-4 border-b border-[#E6EFFA] flex items-center justify-between gap-2">
+                  <h3 className="text-base font-bold text-[#0F1F3D]">Hazırlıq cədvəli</h3>
+                  <span className="text-xs text-[#647B9E]">
+                    Format: {dayMode === 'numbers' ? '1-ci gün, 2-ci gün...' : 'Həftə adları'}
+                  </span>
+                </div>
+                <div className="divide-y divide-[#EDF3FB]">
+                  {data.schedules.map((s) => {
+                    const grp = data.groups.find((g) => g.id === s.groupId);
+                    return (
+                      <div key={s.id} className="px-6 py-4 flex items-center justify-between gap-4">
+                        <div>
+                          <div className="text-sm font-bold text-[#0F1F3D] flex flex-wrap items-center gap-2">
+                            <span>
+                              {formatDayLabel(s.dayOfWeek, dayMode)} ·{' '}
+                              <span className="font-mono text-[#1D63ED] tabular-nums">
+                                {s.startTime}–{s.endTime}
+                              </span>
+                            </span>
+                            {s.isExtra && (
+                              <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-[#FEF3C7] text-[#92400E] border border-[#FDE68A]">
+                                Əlavə hazırlıq
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-xs text-[#556C8F] mt-0.5">
+                            {grp?.name || 'Ümumi'}
+                            {s.topic ? ` · ${s.topic}` : ''}
+                            {s.room ? ` · ${s.room}` : ''}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteSchedule(s.id)}
+                          className="p-2 text-[#B91C1C] hover:bg-[#FEF2F2] rounded-lg cursor-pointer"
+                          title="Sil"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           </div>

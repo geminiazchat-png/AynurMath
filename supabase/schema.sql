@@ -137,6 +137,8 @@ CREATE TABLE IF NOT EXISTS public.app_settings (
   standard_due_date DATE NOT NULL DEFAULT CURRENT_DATE,
   grace_amount NUMERIC(10, 2) NOT NULL DEFAULT 3 CHECK (grace_amount >= 0),
   grace_unit grace_unit NOT NULL DEFAULT 'gun',
+  day_label_mode TEXT NOT NULL DEFAULT 'names' CHECK (day_label_mode IN ('names', 'numbers')),
+  standard_lesson_duration_min INTEGER NULL CHECK (standard_lesson_duration_min IS NULL OR standard_lesson_duration_min BETWEEN 5 AND 600),
   first_login_reset_version INTEGER NOT NULL DEFAULT 1,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -145,6 +147,7 @@ CREATE TABLE IF NOT EXISTS public.study_groups (
   id TEXT PRIMARY KEY DEFAULT ('grp_' || encode(gen_random_bytes(6), 'hex')),
   name TEXT NOT NULL,
   description TEXT NOT NULL DEFAULT '',
+  duration_minutes INTEGER NULL CHECK (duration_minutes IS NULL OR duration_minutes BETWEEN 5 AND 600),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
@@ -162,8 +165,17 @@ CREATE TABLE IF NOT EXISTS public.schedules (
   end_time TEXT NOT NULL,
   topic TEXT NOT NULL DEFAULT '',
   room TEXT NOT NULL DEFAULT '',
+  is_extra BOOLEAN NOT NULL DEFAULT FALSE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Safe migrations for existing Supabase projects
+ALTER TABLE public.users ADD COLUMN IF NOT EXISTS otp_send_count INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE public.users ADD COLUMN IF NOT EXISTS otp_send_window_start TIMESTAMPTZ NULL;
+ALTER TABLE public.app_settings ADD COLUMN IF NOT EXISTS day_label_mode TEXT NOT NULL DEFAULT 'names';
+ALTER TABLE public.app_settings ADD COLUMN IF NOT EXISTS standard_lesson_duration_min INTEGER NULL;
+ALTER TABLE public.study_groups ADD COLUMN IF NOT EXISTS duration_minutes INTEGER NULL;
+ALTER TABLE public.schedules ADD COLUMN IF NOT EXISTS is_extra BOOLEAN NOT NULL DEFAULT FALSE;
 
 CREATE INDEX IF NOT EXISTS idx_schedules_group ON public.schedules (group_id);
 
@@ -562,6 +574,7 @@ BEGIN
     'name', g.name,
     'description', g.description,
     'studentIds', COALESCE((SELECT jsonb_agg(gs.student_id) FROM public.group_students gs WHERE gs.group_id = g.id), '[]'::jsonb),
+    'durationMinutes', g.duration_minutes,
     'createdAt', g.created_at
   ) ORDER BY g.created_at ASC), '[]'::jsonb)
   INTO v_groups FROM public.study_groups g;
@@ -575,6 +588,7 @@ BEGIN
     'endTime', s.end_time,
     'topic', s.topic,
     'room', s.room,
+    'isExtra', COALESCE(s.is_extra, FALSE),
     'studentIds', COALESCE((SELECT jsonb_agg(ss.student_id) FROM public.schedule_students ss WHERE ss.schedule_id = s.id), '[]'::jsonb),
     'createdAt', s.created_at
   ) ORDER BY s.created_at ASC), '[]'::jsonb)
@@ -717,6 +731,8 @@ BEGIN
       'standardDueDate', public.current_month_due_date(v_settings.standard_due_day)::TEXT,
       'graceAmount', v_settings.grace_amount::float8,
       'graceUnit', v_settings.grace_unit,
+      'dayLabelMode', COALESCE(v_settings.day_label_mode, 'names'),
+      'standardLessonDurationMin', v_settings.standard_lesson_duration_min,
       'firstLoginResetVersion', v_settings.first_login_reset_version,
       'updatedAt', v_settings.updated_at
     ),
@@ -781,19 +797,39 @@ CREATE OR REPLACE FUNCTION public.auth_create_otp(
   p_password TEXT,
   p_keep_signed_in BOOLEAN DEFAULT TRUE
 )
-RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER AS $$
+RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, extensions AS $$
 DECLARE
   v_email TEXT := lower(regexp_replace(COALESCE(p_email, ''), '\s+', '', 'g'));
   v_user public.users%ROWTYPE;
   v_code TEXT;
   v_exp TIMESTAMPTZ := now() + INTERVAL '5 minutes';
   v_time_label TEXT;
+  v_used INTEGER;
+  v_window_start TIMESTAMPTZ;
 BEGIN
   SELECT * INTO v_user FROM public.users WHERE lower(email) = v_email LIMIT 1;
   IF NOT FOUND OR NOT public.check_password(p_password, v_user.password_hash) THEN
     RAISE EXCEPTION 'Gmail və ya şifrə yanlışdır.';
   END IF;
   PERFORM public.auth_portal_role_check(p_portal, v_user.role);
+
+  -- Enforce max 2 OTP code sends per user per 24 hours
+  v_window_start := v_user.otp_send_window_start;
+  IF v_window_start IS NULL OR v_window_start + INTERVAL '24 hours' <= now() THEN
+    v_used := 0;
+    v_window_start := now();
+  ELSE
+    v_used := COALESCE(v_user.otp_send_count, 0);
+  END IF;
+
+  IF v_used >= 2 THEN
+    RAISE EXCEPTION 'Gmail ünvanına maksimum 2 dəfə OTP kod göndərmək olar. Zəhmət olmasa 24 saat sonra yenidən cəhd edin və ya telefon nömrəsi ilə daxil olun.';
+  END IF;
+
+  v_used := v_used + 1;
+  UPDATE public.users
+  SET otp_send_count = v_used, otp_send_window_start = v_window_start
+  WHERE id = v_user.id;
 
   v_code := lpad(((floor(random() * 900000)::int) + 100000)::text, 6, '0');
   v_time_label := to_char(v_exp AT TIME ZONE 'Asia/Baku', 'HH24:MI');
@@ -808,7 +844,9 @@ BEGIN
     'email', v_user.email,
     'passcode', v_code,
     'expiresAt', (EXTRACT(EPOCH FROM v_exp) * 1000)::bigint,
-    'timeLabel', v_time_label
+    'timeLabel', v_time_label,
+    'otpSendsUsed', v_used,
+    'otpSendsMax', 2
   );
 END;
 $$;
@@ -1429,32 +1467,83 @@ BEGIN
 END;
 $$;
 
-CREATE OR REPLACE FUNCTION public.teacher_create_group(p_token TEXT, p_name TEXT, p_description TEXT DEFAULT '', p_student_ids TEXT[] DEFAULT ARRAY[]::TEXT[])
+DROP FUNCTION IF EXISTS public.teacher_create_group(TEXT, TEXT, TEXT, TEXT[]);
+DROP FUNCTION IF EXISTS public.teacher_update_group(TEXT, TEXT, TEXT[]);
+
+CREATE OR REPLACE FUNCTION public.teacher_create_group(
+  p_token TEXT,
+  p_name TEXT,
+  p_description TEXT DEFAULT '',
+  p_student_ids TEXT[] DEFAULT ARRAY[]::TEXT[],
+  p_duration_minutes INTEGER DEFAULT NULL,
+  p_initial_lessons JSONB DEFAULT '[]'::jsonb
+)
 RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER AS $$
 DECLARE
   v_teacher public.users%ROWTYPE := public.require_teacher(p_token);
   v_gid TEXT;
   v_sid TEXT;
+  v_lesson JSONB;
 BEGIN
   IF trim(COALESCE(p_name, '')) = '' THEN RAISE EXCEPTION 'Qrup adı mütləqdir.'; END IF;
-  INSERT INTO public.study_groups (name, description) VALUES (trim(p_name), trim(COALESCE(p_description, ''))) RETURNING id INTO v_gid;
+  INSERT INTO public.study_groups (name, description, duration_minutes)
+  VALUES (
+    trim(p_name),
+    trim(COALESCE(p_description, '')),
+    CASE WHEN p_duration_minutes IS NULL THEN NULL ELSE GREATEST(5, LEAST(600, p_duration_minutes)) END
+  )
+  RETURNING id INTO v_gid;
+
   FOREACH v_sid IN ARRAY COALESCE(p_student_ids, ARRAY[]::TEXT[]) LOOP
     INSERT INTO public.group_students (group_id, student_id) VALUES (v_gid, v_sid) ON CONFLICT DO NOTHING;
   END LOOP;
+
+  IF p_initial_lessons IS NOT NULL AND jsonb_typeof(p_initial_lessons) = 'array' THEN
+    FOR v_lesson IN SELECT * FROM jsonb_array_elements(p_initial_lessons) LOOP
+      IF COALESCE(trim(v_lesson->>'dayOfWeek'), '') <> ''
+         AND COALESCE(trim(v_lesson->>'startTime'), '') <> ''
+         AND COALESCE(trim(v_lesson->>'endTime'), '') <> '' THEN
+        INSERT INTO public.schedules (group_id, day_of_week, start_time, end_time, topic, room, is_extra)
+        VALUES (
+          v_gid,
+          trim(v_lesson->>'dayOfWeek'),
+          trim(v_lesson->>'startTime'),
+          trim(v_lesson->>'endTime'),
+          COALESCE(trim(v_lesson->>'topic'), ''),
+          COALESCE(trim(v_lesson->>'room'), ''),
+          FALSE
+        );
+      END IF;
+    END LOOP;
+  END IF;
+
   RETURN jsonb_build_object('ok', TRUE, 'bootstrap', public.build_bootstrap_json(v_teacher.id));
 END;
 $$;
 
-CREATE OR REPLACE FUNCTION public.teacher_update_group(p_token TEXT, p_group_id TEXT, p_student_ids TEXT[])
+CREATE OR REPLACE FUNCTION public.teacher_update_group(
+  p_token TEXT,
+  p_group_id TEXT,
+  p_student_ids TEXT[] DEFAULT NULL,
+  p_duration_minutes INTEGER DEFAULT NULL,
+  p_clear_duration BOOLEAN DEFAULT FALSE
+)
 RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER AS $$
 DECLARE
   v_teacher public.users%ROWTYPE := public.require_teacher(p_token);
   v_sid TEXT;
 BEGIN
-  DELETE FROM public.group_students WHERE group_id = p_group_id;
-  FOREACH v_sid IN ARRAY COALESCE(p_student_ids, ARRAY[]::TEXT[]) LOOP
-    INSERT INTO public.group_students (group_id, student_id) VALUES (p_group_id, v_sid) ON CONFLICT DO NOTHING;
-  END LOOP;
+  IF p_student_ids IS NOT NULL THEN
+    DELETE FROM public.group_students WHERE group_id = p_group_id;
+    FOREACH v_sid IN ARRAY p_student_ids LOOP
+      INSERT INTO public.group_students (group_id, student_id) VALUES (p_group_id, v_sid) ON CONFLICT DO NOTHING;
+    END LOOP;
+  END IF;
+  IF COALESCE(p_clear_duration, FALSE) THEN
+    UPDATE public.study_groups SET duration_minutes = NULL WHERE id = p_group_id;
+  ELSIF p_duration_minutes IS NOT NULL THEN
+    UPDATE public.study_groups SET duration_minutes = GREATEST(5, LEAST(600, p_duration_minutes)) WHERE id = p_group_id;
+  END IF;
   RETURN jsonb_build_object('ok', TRUE, 'bootstrap', public.build_bootstrap_json(v_teacher.id));
 END;
 $$;
@@ -1464,10 +1553,11 @@ RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER AS $$
 DECLARE
   v_teacher public.users%ROWTYPE := public.require_teacher(p_token);
 BEGIN
-  INSERT INTO public.schedules (group_id, day_of_week, start_time, end_time, topic, room)
+  INSERT INTO public.schedules (group_id, day_of_week, start_time, end_time, topic, room, is_extra)
   VALUES (
     p_payload->>'groupId', p_payload->>'dayOfWeek', p_payload->>'startTime', p_payload->>'endTime',
-    COALESCE(p_payload->>'topic', ''), COALESCE(p_payload->>'room', '')
+    COALESCE(p_payload->>'topic', ''), COALESCE(p_payload->>'room', ''),
+    COALESCE((p_payload->>'isExtra')::BOOLEAN, FALSE)
   );
   RETURN jsonb_build_object('ok', TRUE, 'bootstrap', public.build_bootstrap_json(v_teacher.id));
 END;
@@ -1533,18 +1623,34 @@ RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER AS $$
 DECLARE
   v_teacher public.users%ROWTYPE := public.require_teacher(p_token);
   v_due_day INT;
+  v_next_mode TEXT;
+  v_next_dur INT;
 BEGIN
-  v_due_day := GREATEST(1, LEAST(31, round(COALESCE((p_payload->>'standardDueDay')::NUMERIC, 1))::INT));
+  v_due_day := GREATEST(1, LEAST(31, round(COALESCE((p_payload->>'standardDueDay')::NUMERIC, (SELECT standard_due_day FROM public.app_settings WHERE id = 1), 1))::INT));
+  v_next_mode := CASE
+    WHEN (p_payload->>'dayLabelMode') IN ('names', 'numbers') THEN p_payload->>'dayLabelMode'
+    ELSE NULL
+  END;
+
   UPDATE public.app_settings SET
     m10_number = COALESCE(NULLIF(trim(p_payload->>'m10Number'), ''), m10_number),
     card_number = COALESCE(NULLIF(trim(p_payload->>'cardNumber'), ''), card_number),
     teacher_phone = COALESCE(NULLIF(trim(p_payload->>'teacherPhone'), ''), teacher_phone),
     wchat_handle = COALESCE(NULLIF(trim(p_payload->>'wchatHandle'), ''), wchat_handle),
-    standard_price = GREATEST(0, COALESCE((p_payload->>'standardPrice')::NUMERIC, standard_price)),
-    standard_due_day = v_due_day,
-    standard_due_date = public.current_month_due_date(v_due_day),
-    grace_amount = GREATEST(0, COALESCE((p_payload->>'graceAmount')::NUMERIC, grace_amount)),
-    grace_unit = COALESCE((p_payload->>'graceUnit')::grace_unit, grace_unit)
+    standard_price = CASE WHEN p_payload ? 'standardPrice' THEN GREATEST(0, COALESCE((p_payload->>'standardPrice')::NUMERIC, standard_price)) ELSE standard_price END,
+    standard_due_day = CASE WHEN p_payload ? 'standardDueDay' THEN v_due_day ELSE standard_due_day END,
+    standard_due_date = CASE WHEN p_payload ? 'standardDueDay' THEN public.current_month_due_date(v_due_day) ELSE standard_due_date END,
+    grace_amount = CASE WHEN p_payload ? 'graceAmount' THEN GREATEST(0, COALESCE((p_payload->>'graceAmount')::NUMERIC, grace_amount)) ELSE grace_amount END,
+    grace_unit = CASE WHEN p_payload ? 'graceUnit' THEN COALESCE((p_payload->>'graceUnit')::grace_unit, grace_unit) ELSE grace_unit END,
+    day_label_mode = COALESCE(v_next_mode, day_label_mode),
+    standard_lesson_duration_min = CASE
+      WHEN p_payload ? 'standardLessonDurationMin' THEN
+        CASE
+          WHEN jsonb_typeof(p_payload->'standardLessonDurationMin') = 'null' OR COALESCE(p_payload->>'standardLessonDurationMin', '') = '' THEN NULL
+          ELSE GREATEST(5, LEAST(600, round((p_payload->>'standardLessonDurationMin')::NUMERIC)::INT))
+        END
+      ELSE standard_lesson_duration_min
+    END
   WHERE id = 1;
   RETURN jsonb_build_object('ok', TRUE, 'bootstrap', public.build_bootstrap_json(v_teacher.id));
 END;
@@ -1653,8 +1759,8 @@ GRANT EXECUTE ON FUNCTION public.teacher_delete_user(TEXT, TEXT) TO anon, authen
 GRANT EXECUTE ON FUNCTION public.teacher_reset_first_login(TEXT, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.teacher_reset_all_first_login(TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.teacher_mark_paid(TEXT, TEXT) TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.teacher_create_group(TEXT, TEXT, TEXT, TEXT[]) TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.teacher_update_group(TEXT, TEXT, TEXT[]) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.teacher_create_group(TEXT, TEXT, TEXT, TEXT[], INTEGER, JSONB) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.teacher_update_group(TEXT, TEXT, TEXT[], INTEGER, BOOLEAN) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.teacher_create_schedule(TEXT, JSONB) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.teacher_delete_schedule(TEXT, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.teacher_create_exam(TEXT, JSONB) TO anon, authenticated;

@@ -497,7 +497,7 @@ export default function App() {
 
           {activeTab === 'contact' && <ContactAndChatPanel data={data} onSync={setData} />}
 
-          {activeTab === 'profile' && <ProfilePanel user={user} onSync={setData} />}
+          {activeTab === 'profile' && <ProfilePanel user={user} data={data} onSync={setData} />}
 
           {/* Prevent students from landing on parent-only tab */}
           {isStudent && (activeTab === 'payments' || activeTab === 'children') && (

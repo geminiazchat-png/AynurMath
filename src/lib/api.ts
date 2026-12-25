@@ -1,50 +1,10 @@
-// Centralized API client with cookie support and in-memory Bearer token fallback for iframes.
+// Shared frontend helpers & persistent session token wrappers.
+// All backend operations now communicate directly with Supabase via src/lib/supabaseService.ts.
 
-let memoryToken: string | null = null;
-
-export function setMemoryToken(token: string | null): void {
-  memoryToken = token;
-}
-
-export function getMemoryToken(): string | null {
-  return memoryToken;
-}
-
-export async function apiRequest<T = Record<string, unknown>>(
-  url: string,
-  options: RequestInit = {}
-): Promise<T> {
-  const headers = new Headers(options.headers || {});
-  if (!(options.body instanceof Blob) && !headers.has('Content-Type') && options.body) {
-    headers.set('Content-Type', 'application/json');
-  }
-  if (memoryToken && !headers.has('Authorization')) {
-    headers.set('Authorization', `Bearer ${memoryToken}`);
-  }
-
-  const res = await fetch(url, {
-    ...options,
-    headers,
-    credentials: 'include',
-  });
-
-  const contentType = res.headers.get('content-type') || '';
-  const data = contentType.includes('application/json') ? await res.json() : await res.text();
-
-  if (!res.ok) {
-    const errMsg =
-      typeof data === 'object' && data && 'error' in data
-        ? String((data as { error: unknown }).error)
-        : res.status === 502 || res.status === 503 || res.status === 504
-        ? `Server qısa fasilə ilə yenilənir (${res.status}). Zəhmət olmasa bir neçə saniyə sonra yenidən cəhd edin.`
-        : `Xəta baş verdi (${res.status})`;
-    const err = new Error(errMsg) as Error & { status?: number };
-    err.status = res.status;
-    throw err;
-  }
-
-  return data as T;
-}
+export {
+  getSessionToken as getMemoryToken,
+  setSessionToken as setMemoryToken,
+} from './supabaseService';
 
 export async function copyToClipboard(text: string): Promise<boolean> {
   try {

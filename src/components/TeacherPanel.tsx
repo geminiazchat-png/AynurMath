@@ -29,7 +29,23 @@ import {
   formatPhoneAZ,
   stripSpaces,
 } from '../shared/types';
-import { apiRequest, blockSpaceKey, copyToClipboard, formatDateTimeAZ, resizeImageToDataUrl } from '../lib/api';
+import { blockSpaceKey, copyToClipboard, formatDateTimeAZ, resizeImageToDataUrl } from '../lib/api';
+import {
+  teacherCreateExam,
+  teacherCreateGroup,
+  teacherCreateSchedule,
+  teacherCreateUser,
+  teacherDeleteExam,
+  teacherDeleteSchedule,
+  teacherDeleteUser,
+  teacherMarkPaid,
+  teacherResetAllFirstLogin,
+  teacherResetFirstLogin,
+  teacherReviewPayment,
+  teacherUpdateGroup,
+  teacherUpdateSettings,
+  teacherUpdateUser,
+} from '../lib/supabaseService';
 import { Avatar } from './Avatar';
 
 interface TeacherPanelProps {
@@ -129,20 +145,14 @@ export function TeacherPanel({ section, data, onSync }: TeacherPanelProps) {
       return;
     }
     try {
-      const res = await apiRequest<{ ok: boolean; bootstrap: BootstrapPayload }>(
-        '/api/teacher/users',
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            username: newUsername,
-            password: newPassword,
-            fullName: newFullName || newUsername,
-            email: stripSpaces(newEmail),
-            phone: stripSpaces(newPhone),
-            role: newRole,
-          }),
-        }
-      );
+      const res = await teacherCreateUser({
+        username: newUsername,
+        password: newPassword,
+        fullName: newFullName || newUsername,
+        email: stripSpaces(newEmail),
+        phone: stripSpaces(newPhone),
+        role: newRole,
+      });
       onSync(res.bootstrap);
       setNewUsername('');
       setNewPassword('');
@@ -159,13 +169,7 @@ export function TeacherPanel({ section, data, onSync }: TeacherPanelProps) {
   async function handleToggleLock(u: PublicUser) {
     setFeedback(null);
     try {
-      const res = await apiRequest<{ ok: boolean; bootstrap: BootstrapPayload }>(
-        `/api/teacher/users/${u.id}`,
-        {
-          method: 'PATCH',
-          body: JSON.stringify({ isLocked: !u.isLocked }),
-        }
-      );
+      const res = await teacherUpdateUser(u.id, { isLocked: !u.isLocked });
       onSync(res.bootstrap);
       showOk(u.isLocked ? `${u.username} hesabı açıldı.` : `${u.username} hesabı bağlandı.`);
     } catch (err) {
@@ -176,10 +180,7 @@ export function TeacherPanel({ section, data, onSync }: TeacherPanelProps) {
   async function handleMarkPaid(u: PublicUser) {
     setFeedback(null);
     try {
-      const res = await apiRequest<{ ok: boolean; bootstrap: BootstrapPayload }>(
-        `/api/teacher/users/${u.id}/mark-paid`,
-        { method: 'POST', body: JSON.stringify({}) }
-      );
+      const res = await teacherMarkPaid(u.id);
       onSync(res.bootstrap);
       showOk(`${u.fullName || u.username} üçün ödəniş "Ödənildi" kimi qeyd edildi.`);
     } catch (err) {
@@ -190,10 +191,7 @@ export function TeacherPanel({ section, data, onSync }: TeacherPanelProps) {
   async function handleResetFirstLogin(u: PublicUser) {
     setFeedback(null);
     try {
-      const res = await apiRequest<{ ok: boolean; bootstrap: BootstrapPayload }>(
-        `/api/teacher/users/${u.id}/reset-first-login`,
-        { method: 'POST' }
-      );
+      const res = await teacherResetFirstLogin(u.id);
       onSync(res.bootstrap);
       showOk(`${u.username} üçün 1 dəfəlik ilk giriş haqqı sıfırlandı.`);
     } catch (err) {
@@ -204,10 +202,7 @@ export function TeacherPanel({ section, data, onSync }: TeacherPanelProps) {
   async function handleResetAllFirstLogin() {
     setFeedback(null);
     try {
-      const res = await apiRequest<{ ok: boolean; bootstrap: BootstrapPayload }>(
-        '/api/teacher/reset-all-first-login',
-        { method: 'POST' }
-      );
+      const res = await teacherResetAllFirstLogin();
       onSync(res.bootstrap);
       showOk('Bütün hesabların 1 dəfəlik ilk giriş haqqı sıfırlandı.');
     } catch (err) {
@@ -223,10 +218,7 @@ export function TeacherPanel({ section, data, onSync }: TeacherPanelProps) {
     if (priceRaw !== undefined) payload.customPrice = priceRaw.trim() === '' ? null : Number(priceRaw);
     if (dueRaw !== undefined) payload.customDueDay = dueRaw.trim() === '' ? null : Number(dueRaw);
     try {
-      const res = await apiRequest<{ ok: boolean; bootstrap: BootstrapPayload }>(
-        `/api/teacher/users/${u.id}`,
-        { method: 'PATCH', body: JSON.stringify(payload) }
-      );
+      const res = await teacherUpdateUser(u.id, payload);
       onSync(res.bootstrap);
       showOk(`${u.username} üçün ödəniş parametrləri yeniləndi.`);
     } catch (err) {
@@ -237,10 +229,7 @@ export function TeacherPanel({ section, data, onSync }: TeacherPanelProps) {
   async function handleDeleteUser(u: PublicUser) {
     setFeedback(null);
     try {
-      const res = await apiRequest<{ ok: boolean; bootstrap: BootstrapPayload }>(
-        `/api/teacher/users/${u.id}`,
-        { method: 'DELETE' }
-      );
+      const res = await teacherDeleteUser(u.id);
       onSync(res.bootstrap);
       showOk(`${u.username} hesabı silindi.`);
     } catch (err) {
@@ -316,13 +305,7 @@ export function TeacherPanel({ section, data, onSync }: TeacherPanelProps) {
       } else if (editAvatarDataUrl) {
         payload.avatarDataUrl = editAvatarDataUrl;
       }
-      const res = await apiRequest<{ ok: boolean; bootstrap: BootstrapPayload }>(
-        `/api/teacher/users/${editingUser.id}`,
-        {
-          method: 'PATCH',
-          body: JSON.stringify(payload),
-        }
-      );
+      const res = await teacherUpdateUser(editingUser.id, payload);
       onSync(res.bootstrap);
       setEditingPrice((prev) => {
         const next = { ...prev };
@@ -349,17 +332,11 @@ export function TeacherPanel({ section, data, onSync }: TeacherPanelProps) {
     e.preventDefault();
     setFeedback(null);
     try {
-      const res = await apiRequest<{ ok: boolean; bootstrap: BootstrapPayload }>(
-        '/api/teacher/groups',
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            name: groupName,
-            description: groupDesc,
-            studentIds: groupStudentIds,
-          }),
-        }
-      );
+      const res = await teacherCreateGroup({
+        name: groupName,
+        description: groupDesc,
+        studentIds: groupStudentIds,
+      });
       onSync(res.bootstrap);
       setGroupName('');
       setGroupDesc('');
@@ -375,10 +352,7 @@ export function TeacherPanel({ section, data, onSync }: TeacherPanelProps) {
       ? currentIds.filter((x) => x !== studentId)
       : [...currentIds, studentId];
     try {
-      const res = await apiRequest<{ ok: boolean; bootstrap: BootstrapPayload }>(
-        `/api/teacher/groups/${groupId}`,
-        { method: 'PATCH', body: JSON.stringify({ studentIds: next }) }
-      );
+      const res = await teacherUpdateGroup(groupId, next);
       onSync(res.bootstrap);
     } catch (err) {
       showErr(err);
@@ -389,21 +363,15 @@ export function TeacherPanel({ section, data, onSync }: TeacherPanelProps) {
     e.preventDefault();
     setFeedback(null);
     try {
-      const res = await apiRequest<{ ok: boolean; bootstrap: BootstrapPayload }>(
-        '/api/teacher/schedules',
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            groupId: schGroupId,
-            dayOfWeek: schDay,
-            startTime: schStart,
-            endTime: schEnd,
-            topic: schTopic,
-            room: schRoom,
-            studentIds: [],
-          }),
-        }
-      );
+      const res = await teacherCreateSchedule({
+        groupId: schGroupId,
+        dayOfWeek: schDay,
+        startTime: schStart,
+        endTime: schEnd,
+        topic: schTopic,
+        room: schRoom,
+        studentIds: [],
+      });
       onSync(res.bootstrap);
       setSchTopic('');
       setSchRoom('');
@@ -415,10 +383,7 @@ export function TeacherPanel({ section, data, onSync }: TeacherPanelProps) {
 
   async function handleDeleteSchedule(id: string) {
     try {
-      const res = await apiRequest<{ ok: boolean; bootstrap: BootstrapPayload }>(
-        `/api/teacher/schedules/${id}`,
-        { method: 'DELETE' }
-      );
+      const res = await teacherDeleteSchedule(id);
       onSync(res.bootstrap);
     } catch (err) {
       showErr(err);
@@ -451,20 +416,14 @@ export function TeacherPanel({ section, data, onSync }: TeacherPanelProps) {
       };
     });
     try {
-      const res = await apiRequest<{ ok: boolean; bootstrap: BootstrapPayload }>(
-        '/api/teacher/exams',
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            title: examTitle.trim(),
-            groupId: examGroupId,
-            totalQuestions: Number(examTotal),
-            shareMode: examShareMode,
-            audience: examAudience,
-            results,
-          }),
-        }
-      );
+      const res = await teacherCreateExam({
+        title: examTitle.trim(),
+        groupId: examGroupId,
+        totalQuestions: Number(examTotal),
+        shareMode: examShareMode,
+        audience: examAudience,
+        results,
+      });
       onSync(res.bootstrap);
       setExamTitle('');
       setExamScores({});
@@ -476,10 +435,7 @@ export function TeacherPanel({ section, data, onSync }: TeacherPanelProps) {
 
   async function handleDeleteExam(id: string) {
     try {
-      const res = await apiRequest<{ ok: boolean; bootstrap: BootstrapPayload }>(
-        `/api/teacher/exams/${id}`,
-        { method: 'DELETE' }
-      );
+      const res = await teacherDeleteExam(id);
       onSync(res.bootstrap);
     } catch (err) {
       showErr(err);
@@ -491,22 +447,16 @@ export function TeacherPanel({ section, data, onSync }: TeacherPanelProps) {
     e.preventDefault();
     setFeedback(null);
     try {
-      const res = await apiRequest<{ ok: boolean; bootstrap: BootstrapPayload }>(
-        '/api/teacher/settings',
-        {
-          method: 'PATCH',
-          body: JSON.stringify({
-            m10Number,
-            cardNumber,
-            teacherPhone,
-            wchatHandle,
-            standardPrice: Number(standardPrice),
-            standardDueDay: Number(standardDueDay),
-            graceAmount: Number(graceAmount),
-            graceUnit,
-          }),
-        }
-      );
+      const res = await teacherUpdateSettings({
+        m10Number,
+        cardNumber,
+        teacherPhone,
+        wchatHandle,
+        standardPrice: Number(standardPrice),
+        standardDueDay: Number(standardDueDay),
+        graceAmount: Number(graceAmount),
+        graceUnit,
+      });
       onSync(res.bootstrap);
       showOk('Ödəniş və əlaqə parametrləri yadda saxlanıldı.');
     } catch (err) {
@@ -517,10 +467,7 @@ export function TeacherPanel({ section, data, onSync }: TeacherPanelProps) {
   async function handleReviewPayment(id: string, decision: 'approve' | 'reject') {
     setFeedback(null);
     try {
-      const res = await apiRequest<{ ok: boolean; bootstrap: BootstrapPayload }>(
-        `/api/teacher/payments/${id}/review`,
-        { method: 'POST', body: JSON.stringify({ decision }) }
-      );
+      const res = await teacherReviewPayment(id, decision);
       onSync(res.bootstrap);
       showOk(decision === 'approve' ? 'Ödəniş təsdiqləndi.' : 'Ödəniş rədd edildi.');
     } catch (err) {

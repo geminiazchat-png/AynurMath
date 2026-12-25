@@ -10,7 +10,8 @@ import {
   Smartphone,
 } from 'lucide-react';
 import type { BootstrapPayload, PaymentMethod } from '../shared/types';
-import { apiRequest, copyToClipboard, formatDateTimeAZ, formatDurationAZ } from '../lib/api';
+import { copyToClipboard, formatDateTimeAZ, formatDurationAZ } from '../lib/api';
+import { submitPayment } from '../lib/supabaseService';
 
 interface PaymentsParentPanelProps {
   data: BootstrapPayload;
@@ -51,19 +52,13 @@ export function PaymentsParentPanel({ data, onSync }: PaymentsParentPanelProps) 
     setFeedback(null);
     setSubmitting(true);
     try {
-      const res = await apiRequest<{ ok: boolean; bootstrap: BootstrapPayload }>(
-        '/api/payments/submit',
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            method,
-            parentFullName: parentFullName.trim(),
-            studentFullName: studentFullName.trim(),
-            lastFourDigits: method === 'cash' ? '' : lastFour.replace(/\D/g, '').slice(0, 4),
-            note: note.trim(),
-          }),
-        }
-      );
+      const res = await submitPayment({
+        method,
+        parentFullName: parentFullName.trim(),
+        studentFullName: studentFullName.trim(),
+        lastFourDigits: method === 'cash' ? '' : lastFour.replace(/\D/g, '').slice(0, 4),
+        note: note.trim(),
+      });
       setLastFour('');
       setNote('');
       onSync(res.bootstrap);

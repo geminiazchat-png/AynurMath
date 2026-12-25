@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Bell,
@@ -14,7 +14,14 @@ import {
   X,
 } from 'lucide-react';
 import type { BootstrapPayload } from './shared/types';
-import { apiRequest, formatDateTimeAZ, getMemoryToken, setMemoryToken } from './lib/api';
+import { formatDateTimeAZ, setMemoryToken } from './lib/api';
+import {
+  authLogout,
+  fetchBootstrap,
+  getSessionToken,
+  markAllNotificationsRead,
+  subscribeRealtimeSync,
+} from './lib/supabaseService';
 import { AuthScreen } from './components/AuthScreen';
 import { Avatar } from './components/Avatar';
 import { OnboardingSpotlight } from './components/OnboardingSpotlight';
@@ -41,8 +48,6 @@ export default function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [dueModalDismissed, setDueModalDismissed] = useState(false);
-  const wsRef = useRef<WebSocket | null>(null);
-  const reconnectTimerRef = useRef<number | null>(null);
 
   const pickDefaultTab = useCallback((b: BootstrapPayload): NavTab => {
     if (b.user.role === 'teacher') return 'users';
@@ -50,17 +55,24 @@ export default function App() {
     return 'exams';
   }, []);
 
-  // Restore session cookie on first load ("Hesabı açıq tut")
+  // Restore saved session token directly from Supabase ("Hesabı açıq tut")
   useEffect(() => {
     let active = true;
     (async () => {
+      if (!getSessionToken()) {
+        if (active) setBooting(false);
+        return;
+      }
       try {
-        const b = await apiRequest<BootstrapPayload>('/api/bootstrap');
+        const b = await fetchBootstrap();
         if (!active) return;
         setData(b);
         setActiveTab(pickDefaultTab(b));
-      } catch {
+      } catch (err) {
         if (!active) return;
+        if ((err as { status?: number })?.status === 401) {
+          setMemoryToken(null);
+        }
         setData(null);
       } finally {
         if (active) setBooting(false);
@@ -71,72 +83,51 @@ export default function App() {
     };
   }, [pickDefaultTab]);
 
-  // Real-time WebSocket connection for instant updates across all connected users
+  // Real-time sync via Supabase Realtime Broadcast + gentle visibility refresh
   const userId = data?.user.id;
   useEffect(() => {
     if (!userId) return;
     let disposed = false;
 
-    const connect = () => {
-      if (disposed) return;
-      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const token = getMemoryToken();
-      const wsUrl = `${proto}//${window.location.host}/ws${
-        token ? `?token=${encodeURIComponent(token)}` : ''
-      }`;
-      const ws = new WebSocket(wsUrl);
-      wsRef.current = ws;
-
-      ws.onmessage = (ev) => {
-        try {
-          const msg = JSON.parse(ev.data) as {
-            event: string;
-            payload?: BootstrapPayload;
-          };
-          if (msg.event === 'state:sync' && msg.payload) {
-            setData(msg.payload);
-          } else if (msg.event === 'account:deleted') {
-            setMemoryToken(null);
-            setData(null);
-          }
-        } catch {
-          // ignore invalid frames
+    const refresh = async () => {
+      if (disposed || !getSessionToken()) return;
+      try {
+        const b = await fetchBootstrap();
+        if (!disposed) setData(b);
+      } catch (err) {
+        if (!disposed && (err as { status?: number })?.status === 401) {
+          setMemoryToken(null);
+          setData(null);
         }
-      };
-
-      ws.onclose = () => {
-        if (!disposed) {
-          reconnectTimerRef.current = window.setTimeout(connect, 2500);
-        }
-      };
+      }
     };
 
-    connect();
+    const unsubscribe = subscribeRealtimeSync(() => {
+      void refresh();
+    });
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void refresh();
+      }
+    }, 15000);
+
     return () => {
       disposed = true;
-      if (reconnectTimerRef.current) window.clearTimeout(reconnectTimerRef.current);
-      wsRef.current?.close();
+      unsubscribe();
+      window.clearInterval(intervalId);
     };
   }, [userId]);
 
   async function handleLogout() {
-    try {
-      await apiRequest('/api/auth/logout', { method: 'POST' });
-    } catch {
-      // ignore
-    }
-    wsRef.current?.close();
-    setMemoryToken(null);
+    await authLogout();
     setData(null);
     setDueModalDismissed(false);
   }
 
   async function handleMarkNotificationsRead() {
     try {
-      const res = await apiRequest<{ ok: boolean; bootstrap: BootstrapPayload }>(
-        '/api/notifications/read-all',
-        { method: 'POST' }
-      );
+      const res = await markAllNotificationsRead();
       setData(res.bootstrap);
     } catch {
       // ignore

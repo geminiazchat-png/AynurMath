@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { Calendar, CheckCircle2, ClipboardList, Trash2, UserPlus } from 'lucide-react';
 import type { BootstrapPayload } from '../shared/types';
 import { stripSpaces } from '../shared/types';
-import { apiRequest, blockSpaceKey } from '../lib/api';
+import { blockSpaceKey } from '../lib/api';
+import { parentLinkStudent, parentUnlinkStudent } from '../lib/supabaseService';
 import { Avatar } from './Avatar';
 
 interface AcademicAndChildrenPanelProps {
@@ -29,16 +30,7 @@ export function AcademicAndChildrenPanel({
     setFeedback(null);
     setLinking(true);
     try {
-      const res = await apiRequest<{ ok: boolean; bootstrap: BootstrapPayload }>(
-        '/api/parent/link-student',
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            username: stripSpaces(childUsername),
-            password: childPassword,
-          }),
-        }
-      );
+      const res = await parentLinkStudent(stripSpaces(childUsername), childPassword);
       onSync(res.bootstrap);
       setChildUsername('');
       setChildPassword('');
@@ -52,10 +44,7 @@ export function AcademicAndChildrenPanel({
 
   async function handleUnlinkChild(studentId: string) {
     try {
-      const res = await apiRequest<{ ok: boolean; bootstrap: BootstrapPayload }>(
-        `/api/parent/unlink-student/${studentId}`,
-        { method: 'DELETE' }
-      );
+      const res = await parentUnlinkStudent(studentId);
       onSync(res.bootstrap);
     } catch (err) {
       setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Xəta baş verdi.' });

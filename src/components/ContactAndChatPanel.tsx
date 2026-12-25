@@ -15,7 +15,8 @@ import {
   type BootstrapPayload,
   type ChatMessage,
 } from '../shared/types';
-import { apiRequest, formatDateTimeAZ } from '../lib/api';
+import { formatDateTimeAZ } from '../lib/api';
+import { blobToDataUrl, markMessagesRead, sendChatMessage } from '../lib/supabaseService';
 import { Avatar } from './Avatar';
 
 interface ContactAndChatPanelProps {
@@ -71,10 +72,7 @@ export function ContactAndChatPanel({ data, onSync }: ContactAndChatPanelProps) 
       isTeacher ? !m.readByTeacher : !m.readByUser
     );
     if (hasUnread) {
-      void apiRequest('/api/messages/mark-read', {
-        method: 'POST',
-        body: JSON.stringify({ conversationUserId: activeConvId }),
-      }).catch(() => undefined);
+      void markMessagesRead(activeConvId).catch(() => undefined);
     }
   }, [activeConvId, activeMessages.length, isTeacher]);
 
@@ -84,13 +82,10 @@ export function ContactAndChatPanel({ data, onSync }: ContactAndChatPanelProps) 
     setChatError('');
     setSending(true);
     try {
-      const res = await apiRequest<{ ok: boolean; bootstrap: BootstrapPayload }>('/api/messages', {
-        method: 'POST',
-        body: JSON.stringify({
-          conversationUserId: activeConvId,
-          kind: 'text',
-          text: text.trim(),
-        }),
+      const res = await sendChatMessage({
+        conversationUserId: activeConvId,
+        kind: 'text',
+        text: text.trim(),
       });
       setText('');
       onSync(res.bootstrap);
@@ -107,13 +102,10 @@ export function ContactAndChatPanel({ data, onSync }: ContactAndChatPanelProps) 
     setShowStickers(false);
     setSending(true);
     try {
-      const res = await apiRequest<{ ok: boolean; bootstrap: BootstrapPayload }>('/api/messages', {
-        method: 'POST',
-        body: JSON.stringify({
-          conversationUserId: activeConvId,
-          kind: 'sticker',
-          stickerId,
-        }),
+      const res = await sendChatMessage({
+        conversationUserId: activeConvId,
+        kind: 'sticker',
+        stickerId,
       });
       onSync(res.bootstrap);
     } catch (err) {
@@ -158,26 +150,13 @@ export function ContactAndChatPanel({ data, onSync }: ContactAndChatPanelProps) 
 
         setSending(true);
         try {
-          const uploadRes = await apiRequest<{ ok: boolean; audioUrl: string }>(
-            '/api/messages/upload-audio',
-            {
-              method: 'POST',
-              headers: { 'Content-Type': blob.type || 'audio/webm' },
-              body: blob,
-            }
-          );
-          const msgRes = await apiRequest<{ ok: boolean; bootstrap: BootstrapPayload }>(
-            '/api/messages',
-            {
-              method: 'POST',
-              body: JSON.stringify({
-                conversationUserId: activeConvId,
-                kind: 'voice',
-                audioUrl: uploadRes.audioUrl,
-                audioDurationSec: durationSec,
-              }),
-            }
-          );
+          const audioDataUrl = await blobToDataUrl(blob);
+          const msgRes = await sendChatMessage({
+            conversationUserId: activeConvId,
+            kind: 'voice',
+            audioUrl: audioDataUrl,
+            audioDurationSec: durationSec,
+          });
           onSync(msgRes.bootstrap);
         } catch (err) {
           setChatError(err instanceof Error ? err.message : 'Səsli mesaj göndərilmədi.');

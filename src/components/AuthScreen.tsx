@@ -15,7 +15,18 @@ import {
 } from 'lucide-react';
 import type { BootstrapPayload, LoginPortal } from '../shared/types';
 import { formatPhoneAZ, stripSpaces } from '../shared/types';
-import { apiRequest, blockSpaceKey, setMemoryToken } from '../lib/api';
+import { blockSpaceKey, setMemoryToken } from '../lib/api';
+import { isSupabaseConfigured } from '../lib/supabase';
+import {
+  authFirstLogin,
+  authGmailCheck,
+  authPhoneLogin,
+  authSendOtp,
+  authVerifyOtp,
+  fetchLoginState,
+  type GmailCheckResponse,
+  type SendOtpResult,
+} from '../lib/supabaseService';
 import { Avatar } from './Avatar';
 
 interface AuthScreenProps {
@@ -25,24 +36,8 @@ interface AuthScreenProps {
 type AuthMethod = 'first' | 'gmail' | 'phone';
 type GmailStep = 'credentials' | 'profile_confirm' | 'otp';
 
-interface GmailPreviewUser {
-  userId: string;
-  username: string;
-  fullName: string;
-  avatarUrl: string;
-  role: string;
-  email: string;
-}
-
-interface OtpResponseData {
-  userId: string;
-  email: string;
-  expiresAt: number;
-  timeLabel: string;
-  serviceId: string;
-  templateId: string;
-  emailSent: boolean;
-}
+type GmailPreviewUser = GmailCheckResponse;
+type OtpResponseData = SendOtpResult;
 
 const FIRST_LOGIN_KEY = 'aynurmath_first_login_used';
 const FIRST_LOGIN_RESET_VER_KEY = 'aynurmath_first_login_reset_ver';
@@ -102,7 +97,7 @@ export function AuthScreen({ onSuccess }: AuthScreenProps) {
     let active = true;
     (async () => {
       try {
-        const state = await apiRequest<{ firstLoginResetVersion: number }>('/api/auth/login-state');
+        const state = await fetchLoginState();
         if (!active) return;
         const serverVer = String(state.firstLoginResetVersion || 1);
         let savedVer: string | null = null;
@@ -157,14 +152,11 @@ export function AuthScreen({ onSuccess }: AuthScreenProps) {
     setError('');
     setLoading(true);
     try {
-      const data = await apiRequest<GmailPreviewUser>('/api/auth/gmail-check', {
-        method: 'POST',
-        body: JSON.stringify({
-          portal,
-          email: stripSpaces(email).toLowerCase(),
-          password: gmailPassword,
-        }),
-      });
+      const data = await authGmailCheck(
+        portal,
+        stripSpaces(email).toLowerCase(),
+        gmailPassword
+      );
       setPreviewUser(data);
       setGmailStep('profile_confirm');
     } catch (err) {
@@ -179,15 +171,12 @@ export function AuthScreen({ onSuccess }: AuthScreenProps) {
     setError('');
     setLoading(true);
     try {
-      const data = await apiRequest<OtpResponseData>('/api/auth/send-otp', {
-        method: 'POST',
-        body: JSON.stringify({
-          portal,
-          email: stripSpaces(email).toLowerCase(),
-          password: gmailPassword,
-          keepSignedIn,
-        }),
-      });
+      const data = await authSendOtp(
+        portal,
+        stripSpaces(email).toLowerCase(),
+        gmailPassword,
+        keepSignedIn
+      );
       setOtpMeta(data);
       setOtpDigits(['', '', '', '', '', '']);
       setGmailStep('otp');
@@ -203,20 +192,7 @@ export function AuthScreen({ onSuccess }: AuthScreenProps) {
     setError('');
     setLoading(true);
     try {
-      const data = await apiRequest<{
-        ok: boolean;
-        token: string;
-        keepSignedIn: boolean;
-        bootstrap: BootstrapPayload;
-      }>('/api/auth/verify-otp', {
-        method: 'POST',
-        body: JSON.stringify({
-          portal,
-          userId: otpMeta.userId,
-          code: fullCode,
-          keepSignedIn,
-        }),
-      });
+      const data = await authVerifyOtp(portal, otpMeta.userId, fullCode, keepSignedIn);
       setMemoryToken(data.token);
       onSuccess(data.bootstrap, data.token, data.keepSignedIn);
     } catch (err) {
@@ -303,20 +279,12 @@ export function AuthScreen({ onSuccess }: AuthScreenProps) {
     setError('');
     setLoading(true);
     try {
-      const data = await apiRequest<{
-        ok: boolean;
-        token: string;
-        keepSignedIn: boolean;
-        bootstrap: BootstrapPayload;
-      }>('/api/auth/first-login', {
-        method: 'POST',
-        body: JSON.stringify({
-          portal,
-          username: stripSpaces(firstUsername),
-          password: firstPassword,
-          keepSignedIn,
-        }),
-      });
+      const data = await authFirstLogin(
+        portal,
+        stripSpaces(firstUsername),
+        firstPassword,
+        keepSignedIn
+      );
       try {
         window.localStorage.setItem(FIRST_LOGIN_KEY, 'true');
       } catch {
@@ -338,21 +306,13 @@ export function AuthScreen({ onSuccess }: AuthScreenProps) {
     setError('');
     setLoading(true);
     try {
-      const data = await apiRequest<{
-        ok: boolean;
-        token: string;
-        keepSignedIn: boolean;
-        bootstrap: BootstrapPayload;
-      }>('/api/auth/phone-login', {
-        method: 'POST',
-        body: JSON.stringify({
-          portal,
-          username: stripSpaces(phoneUsername),
-          password: phonePassword,
-          phone: phoneNumber,
-          keepSignedIn,
-        }),
-      });
+      const data = await authPhoneLogin(
+        portal,
+        stripSpaces(phoneUsername),
+        phonePassword,
+        phoneNumber,
+        keepSignedIn
+      );
       setMemoryToken(data.token);
       onSuccess(data.bootstrap, data.token, data.keepSignedIn);
     } catch (err) {
@@ -399,7 +359,13 @@ export function AuthScreen({ onSuccess }: AuthScreenProps) {
         </button>
       </header>
 
-      <main className="flex-1 w-full max-w-6xl mx-auto px-6 pb-12 pt-4 flex items-center">
+      <main className="flex-1 w-full max-w-6xl mx-auto px-6 pb-12 pt-4 flex flex-col justify-center gap-4">
+        {!isSupabaseConfigured && (
+          <div className="p-3.5 rounded-xl bg-[#FFFBEB] border border-[#FDE68A] text-[#92400E] text-xs font-medium">
+            Supabase bağlantısı qurulmayıb. Deploy ayarlarına <strong className="font-mono">VITE_SUPABASE_URL</strong> və{' '}
+            <strong className="font-mono">VITE_SUPABASE_ANON_KEY</strong> dəyişənlərini əlavə edin.
+          </div>
+        )}
         <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
           {/* Left architectural visual column */}
           <div className="lg:col-span-6 relative rounded-2xl overflow-hidden border border-[#DCE7F5] bg-white min-h-[280px] lg:min-h-[540px] flex flex-col justify-end">

@@ -2,7 +2,8 @@ import { useRef, useState } from 'react';
 import { Camera, CheckCircle2, KeyRound, Mail, Phone, Save, User } from 'lucide-react';
 import type { BootstrapPayload, PublicUser } from '../shared/types';
 import { formatPhoneAZ, stripSpaces } from '../shared/types';
-import { apiRequest, blockSpaceKey, resizeImageToDataUrl } from '../lib/api';
+import { blockSpaceKey, resizeImageToDataUrl } from '../lib/api';
+import { updateProfile, uploadProfileAvatar } from '../lib/supabaseService';
 import { Avatar } from './Avatar';
 
 interface ProfilePanelProps {
@@ -26,10 +27,7 @@ export function ProfilePanel({ user, onSync }: ProfilePanelProps) {
     setFeedback(null);
     setSavingField(fieldKey);
     try {
-      const res = await apiRequest<{ ok: boolean; bootstrap: BootstrapPayload }>('/api/profile', {
-        method: 'PATCH',
-        body: JSON.stringify(payload),
-      });
+      const res = await updateProfile(payload);
       onSync(res.bootstrap);
       if (fieldKey === 'password') setNewPassword('');
       setFeedback({ type: 'ok', text: 'Məlumat uğurla yadda saxlanıldı.' });
@@ -47,13 +45,7 @@ export function ProfilePanel({ user, onSync }: ProfilePanelProps) {
     setUploadingAvatar(true);
     try {
       const dataUrl = await resizeImageToDataUrl(file, 256);
-      const res = await apiRequest<{ ok: boolean; bootstrap: BootstrapPayload }>(
-        '/api/profile/avatar',
-        {
-          method: 'POST',
-          body: JSON.stringify({ dataUrl }),
-        }
-      );
+      const res = await uploadProfileAvatar(dataUrl);
       onSync(res.bootstrap);
       setFeedback({ type: 'ok', text: 'Profil şəkli yeniləndi.' });
     } catch (err) {

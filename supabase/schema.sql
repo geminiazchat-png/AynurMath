@@ -157,6 +157,12 @@ CREATE TABLE IF NOT EXISTS public.group_students (
   PRIMARY KEY (group_id, student_id)
 );
 
+CREATE TABLE IF NOT EXISTS public.group_parents (
+  group_id TEXT NOT NULL REFERENCES public.study_groups(id) ON DELETE CASCADE,
+  parent_id TEXT NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  PRIMARY KEY (group_id, parent_id)
+);
+
 CREATE TABLE IF NOT EXISTS public.schedules (
   id TEXT PRIMARY KEY DEFAULT ('sch_' || encode(gen_random_bytes(6), 'hex')),
   group_id TEXT NOT NULL REFERENCES public.study_groups(id) ON DELETE CASCADE,
@@ -183,6 +189,27 @@ ALTER TABLE public.app_settings ADD COLUMN IF NOT EXISTS auto_reset_time TEXT NU
 ALTER TABLE public.app_settings ADD COLUMN IF NOT EXISTS last_auto_reset_at TIMESTAMPTZ NULL;
 ALTER TABLE public.study_groups ADD COLUMN IF NOT EXISTS duration_minutes INTEGER NULL;
 ALTER TABLE public.schedules ADD COLUMN IF NOT EXISTS is_extra BOOLEAN NOT NULL DEFAULT FALSE;
+
+-- Convert legacy TIME columns on schedules to TEXT (HH:MM) so duration/schedule inserts never fail
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'schedules'
+      AND column_name = 'start_time' AND data_type <> 'text'
+  ) THEN
+    ALTER TABLE public.schedules
+      ALTER COLUMN start_time TYPE TEXT USING left(start_time::text, 5);
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'schedules'
+      AND column_name = 'end_time' AND data_type <> 'text'
+  ) THEN
+    ALTER TABLE public.schedules
+      ALTER COLUMN end_time TYPE TEXT USING left(end_time::text, 5);
+  END IF;
+END $$;
 
 CREATE TABLE IF NOT EXISTS public.lesson_completions (
   schedule_id TEXT PRIMARY KEY REFERENCES public.schedules(id) ON DELETE CASCADE,
@@ -508,7 +535,13 @@ RETURNS JSONB LANGUAGE sql STABLE SECURITY DEFINER AS $$
     'firstLoginAvailable', u.first_login_available,
     'linkedStudentIds', COALESCE((SELECT jsonb_agg(ps.student_id) FROM public.parent_students ps WHERE ps.parent_id = u.id), '[]'::jsonb),
     'linkedParentIds', COALESCE((SELECT jsonb_agg(ps.parent_id) FROM public.parent_students ps WHERE ps.student_id = u.id), '[]'::jsonb),
-    'groupIds', COALESCE((SELECT jsonb_agg(gs.group_id) FROM public.group_students gs WHERE gs.student_id = u.id), '[]'::jsonb),
+    'groupIds', COALESCE((
+      SELECT jsonb_agg(DISTINCT gid) FROM (
+        SELECT gs.group_id AS gid FROM public.group_students gs WHERE gs.student_id = u.id
+        UNION
+        SELECT gp.group_id AS gid FROM public.group_parents gp WHERE gp.parent_id = u.id
+      ) gids
+    ), '[]'::jsonb),
     'onboarding', jsonb_build_object(
       'completed', u.onboarding_completed,
       'usernameChanged', u.onboarding_username_changed,
@@ -589,6 +622,7 @@ BEGIN
     'name', g.name,
     'description', g.description,
     'studentIds', COALESCE((SELECT jsonb_agg(gs.student_id) FROM public.group_students gs WHERE gs.group_id = g.id), '[]'::jsonb),
+    'parentIds', COALESCE((SELECT jsonb_agg(gp.parent_id) FROM public.group_parents gp WHERE gp.group_id = g.id), '[]'::jsonb),
     'durationMinutes', g.duration_minutes,
     'createdAt', g.created_at
   ) ORDER BY g.created_at ASC), '[]'::jsonb)
@@ -599,8 +633,8 @@ BEGIN
     'id', s.id,
     'groupId', s.group_id,
     'dayOfWeek', s.day_of_week,
-    'startTime', s.start_time,
-    'endTime', s.end_time,
+    'startTime', left(s.start_time::text, 5),
+    'endTime', left(s.end_time::text, 5),
     'topic', s.topic,
     'room', s.room,
     'isExtra', COALESCE(s.is_extra, FALSE),
@@ -1521,7 +1555,10 @@ END;
 $$;
 
 DROP FUNCTION IF EXISTS public.teacher_create_group(TEXT, TEXT, TEXT, TEXT[]);
+DROP FUNCTION IF EXISTS public.teacher_create_group(TEXT, TEXT, TEXT, TEXT[], INTEGER, JSONB);
 DROP FUNCTION IF EXISTS public.teacher_update_group(TEXT, TEXT, TEXT[]);
+DROP FUNCTION IF EXISTS public.teacher_update_group(TEXT, TEXT, TEXT[], INTEGER, BOOLEAN);
+DROP FUNCTION IF EXISTS public.teacher_update_group(TEXT, TEXT, TEXT[], INTEGER, BOOLEAN, TEXT, TEXT);
 
 CREATE OR REPLACE FUNCTION public.teacher_create_group(
   p_token TEXT,
@@ -1529,13 +1566,15 @@ CREATE OR REPLACE FUNCTION public.teacher_create_group(
   p_description TEXT DEFAULT '',
   p_student_ids TEXT[] DEFAULT ARRAY[]::TEXT[],
   p_duration_minutes INTEGER DEFAULT NULL,
-  p_initial_lessons JSONB DEFAULT '[]'::jsonb
+  p_initial_lessons JSONB DEFAULT '[]'::jsonb,
+  p_parent_ids TEXT[] DEFAULT ARRAY[]::TEXT[]
 )
 RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER AS $$
 DECLARE
   v_teacher public.users%ROWTYPE := public.require_teacher(p_token);
   v_gid TEXT;
   v_sid TEXT;
+  v_pid TEXT;
   v_lesson JSONB;
 BEGIN
   IF trim(COALESCE(p_name, '')) = '' THEN RAISE EXCEPTION 'Qrup adı mütləqdir.'; END IF;
@@ -1551,6 +1590,10 @@ BEGIN
     INSERT INTO public.group_students (group_id, student_id) VALUES (v_gid, v_sid) ON CONFLICT DO NOTHING;
   END LOOP;
 
+  FOREACH v_pid IN ARRAY COALESCE(p_parent_ids, ARRAY[]::TEXT[]) LOOP
+    INSERT INTO public.group_parents (group_id, parent_id) VALUES (v_gid, v_pid) ON CONFLICT DO NOTHING;
+  END LOOP;
+
   IF p_initial_lessons IS NOT NULL AND jsonb_typeof(p_initial_lessons) = 'array' THEN
     FOR v_lesson IN SELECT * FROM jsonb_array_elements(p_initial_lessons) LOOP
       IF COALESCE(trim(v_lesson->>'dayOfWeek'), '') <> ''
@@ -1560,8 +1603,8 @@ BEGIN
         VALUES (
           v_gid,
           trim(v_lesson->>'dayOfWeek'),
-          trim(v_lesson->>'startTime'),
-          trim(v_lesson->>'endTime'),
+          left(trim(v_lesson->>'startTime'), 5),
+          left(trim(v_lesson->>'endTime'), 5),
           COALESCE(trim(v_lesson->>'topic'), ''),
           COALESCE(trim(v_lesson->>'room'), ''),
           FALSE
@@ -1574,8 +1617,6 @@ BEGIN
 END;
 $$;
 
-DROP FUNCTION IF EXISTS public.teacher_update_group(TEXT, TEXT, TEXT[], INTEGER, BOOLEAN);
-
 CREATE OR REPLACE FUNCTION public.teacher_update_group(
   p_token TEXT,
   p_group_id TEXT,
@@ -1583,12 +1624,14 @@ CREATE OR REPLACE FUNCTION public.teacher_update_group(
   p_duration_minutes INTEGER DEFAULT NULL,
   p_clear_duration BOOLEAN DEFAULT FALSE,
   p_name TEXT DEFAULT NULL,
-  p_description TEXT DEFAULT NULL
+  p_description TEXT DEFAULT NULL,
+  p_parent_ids TEXT[] DEFAULT NULL
 )
 RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER AS $$
 DECLARE
   v_teacher public.users%ROWTYPE := public.require_teacher(p_token);
   v_sid TEXT;
+  v_pid TEXT;
 BEGIN
   IF p_name IS NOT NULL AND trim(p_name) <> '' THEN
     UPDATE public.study_groups SET name = trim(p_name) WHERE id = p_group_id;
@@ -1602,12 +1645,87 @@ BEGIN
       INSERT INTO public.group_students (group_id, student_id) VALUES (p_group_id, v_sid) ON CONFLICT DO NOTHING;
     END LOOP;
   END IF;
+  IF p_parent_ids IS NOT NULL THEN
+    DELETE FROM public.group_parents WHERE group_id = p_group_id;
+    FOREACH v_pid IN ARRAY p_parent_ids LOOP
+      INSERT INTO public.group_parents (group_id, parent_id) VALUES (p_group_id, v_pid) ON CONFLICT DO NOTHING;
+    END LOOP;
+  END IF;
   IF COALESCE(p_clear_duration, FALSE) THEN
     UPDATE public.study_groups SET duration_minutes = NULL WHERE id = p_group_id;
   ELSIF p_duration_minutes IS NOT NULL THEN
     UPDATE public.study_groups SET duration_minutes = GREATEST(5, LEAST(600, p_duration_minutes)) WHERE id = p_group_id;
   END IF;
   RETURN jsonb_build_object('ok', TRUE, 'bootstrap', public.build_bootstrap_json(v_teacher.id));
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.teacher_send_group_message(
+  p_token TEXT,
+  p_group_id TEXT,
+  p_audience TEXT,
+  p_text TEXT
+)
+RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER AS $$
+DECLARE
+  v_teacher public.users%ROWTYPE := public.require_teacher(p_token);
+  v_group public.study_groups%ROWTYPE;
+  v_body TEXT := left(trim(COALESCE(p_text, '')), 2000);
+  v_label TEXT;
+  v_target_id TEXT;
+  v_sent INT := 0;
+BEGIN
+  IF p_audience NOT IN ('students', 'parents', 'both') THEN
+    RAISE EXCEPTION 'Düzgün hədəf seçin (students, parents, both).';
+  END IF;
+  IF v_body = '' THEN
+    RAISE EXCEPTION 'Mesaj mətni boş ola bilməz.';
+  END IF;
+  SELECT * INTO v_group FROM public.study_groups WHERE id = p_group_id;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Qrup tapılmadı.';
+  END IF;
+
+  v_label := CASE p_audience
+    WHEN 'students' THEN 'Şagirdlər'
+    WHEN 'parents' THEN 'Valideynlər'
+    ELSE 'Şagirdlər və Valideynlər'
+  END;
+
+  FOR v_target_id IN
+    SELECT DISTINCT uid FROM (
+      SELECT gs.student_id AS uid
+      FROM public.group_students gs
+      WHERE gs.group_id = p_group_id AND p_audience IN ('students', 'both')
+      UNION
+      SELECT gp.parent_id AS uid
+      FROM public.group_parents gp
+      WHERE gp.group_id = p_group_id AND p_audience IN ('parents', 'both')
+    ) t
+  LOOP
+    INSERT INTO public.chat_messages (
+      conversation_user_id, sender_id, sender_role, sender_name, kind,
+      text, read_by_teacher, read_by_user
+    ) VALUES (
+      v_target_id,
+      v_teacher.id,
+      'teacher',
+      COALESCE(NULLIF(v_teacher.full_name, ''), v_teacher.username),
+      'text',
+      '[' || v_group.name || ' · ' || v_label || '] ' || v_body,
+      TRUE,
+      FALSE
+    );
+    PERFORM public.push_notification(
+      v_target_id,
+      v_group.name || ' (' || v_label || ')',
+      left(v_body, 140),
+      'message'
+    );
+    v_sent := v_sent + 1;
+  END LOOP;
+
+  RETURN jsonb_build_object('ok', TRUE, 'sentCount', v_sent, 'bootstrap', public.build_bootstrap_json(v_teacher.id));
 END;
 $$;
 
@@ -1759,8 +1877,12 @@ DECLARE
 BEGIN
   INSERT INTO public.schedules (group_id, day_of_week, start_time, end_time, topic, room, is_extra)
   VALUES (
-    p_payload->>'groupId', p_payload->>'dayOfWeek', p_payload->>'startTime', p_payload->>'endTime',
-    COALESCE(p_payload->>'topic', ''), COALESCE(p_payload->>'room', ''),
+    p_payload->>'groupId',
+    p_payload->>'dayOfWeek',
+    left(trim(COALESCE(p_payload->>'startTime', '')), 5),
+    left(trim(COALESCE(p_payload->>'endTime', '')), 5),
+    COALESCE(p_payload->>'topic', ''),
+    COALESCE(p_payload->>'room', ''),
     COALESCE((p_payload->>'isExtra')::BOOLEAN, FALSE)
   );
   RETURN jsonb_build_object('ok', TRUE, 'bootstrap', public.build_bootstrap_json(v_teacher.id));
@@ -1938,6 +2060,7 @@ ALTER TABLE public.otp_codes         ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.app_settings      ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.study_groups      ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.group_students    ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.group_parents     ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.schedules         ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.schedule_students ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.exams             ENABLE ROW LEVEL SECURITY;
@@ -1969,8 +2092,9 @@ GRANT EXECUTE ON FUNCTION public.teacher_delete_user(TEXT, TEXT) TO anon, authen
 GRANT EXECUTE ON FUNCTION public.teacher_reset_first_login(TEXT, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.teacher_reset_all_first_login(TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.teacher_mark_paid(TEXT, TEXT) TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.teacher_create_group(TEXT, TEXT, TEXT, TEXT[], INTEGER, JSONB) TO anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.teacher_update_group(TEXT, TEXT, TEXT[], INTEGER, BOOLEAN, TEXT, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.teacher_create_group(TEXT, TEXT, TEXT, TEXT[], INTEGER, JSONB, TEXT[]) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.teacher_update_group(TEXT, TEXT, TEXT[], INTEGER, BOOLEAN, TEXT, TEXT, TEXT[]) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.teacher_send_group_message(TEXT, TEXT, TEXT, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.teacher_delete_group(TEXT, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.teacher_toggle_lesson_done(TEXT, TEXT, BOOLEAN) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.teacher_rate_lesson_student(TEXT, TEXT, TEXT, TEXT) TO anon, authenticated;

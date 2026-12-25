@@ -200,3 +200,23 @@ export function shouldTriggerWeeklyAutoReset(
   safeSet(KEYS.lastAutoResetKey, todayKey);
   return true;
 }
+
+const GROUP_PARENTS_KEY = 'aynurmath_group_parents';
+
+export function getStoredGroupParents(): Record<string, string[]> {
+  const raw = safeGet(GROUP_PARENTS_KEY);
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function setStoredGroupParents(groupId: string, parentIds: string[]): void {
+  const map = getStoredGroupParents();
+  map[groupId] = Array.from(new Set(parentIds));
+  safeSet(GROUP_PARENTS_KEY, JSON.stringify(map));
+}
+

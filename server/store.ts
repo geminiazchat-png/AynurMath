@@ -155,6 +155,7 @@ function buildSeedDatabase(): DatabaseSchema {
       name: '9-cu sinif Buraxılış',
       description: 'Həftədə 2 dəfə riyaziyyat hazırlığı və sınaqlar',
       studentIds: [],
+      parentIds: [],
       durationMinutes: null,
       createdAt: nowIso,
     },

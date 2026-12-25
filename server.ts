@@ -1318,6 +1318,9 @@ app.post('/api/teacher/groups', requireTeacher, (req: AuthedRequest, res) => {
     name,
     description,
     studentIds,
+    parentIds: Array.isArray(req.body?.parentIds)
+      ? req.body.parentIds.map((x: unknown) => String(x))
+      : [],
     durationMinutes:
       req.body?.durationMinutes === null || req.body?.durationMinutes === '' || req.body?.durationMinutes === undefined
         ? null

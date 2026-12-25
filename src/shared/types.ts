@@ -106,11 +106,14 @@ export interface AppSettings {
   updatedAt: string;
 }
 
+export type GroupMessageAudience = 'students' | 'parents' | 'both';
+
 export interface StudyGroup {
   id: string;
   name: string;
   description: string;
   studentIds: string[];
+  parentIds: string[];
   durationMinutes: number | null; // optional override per group
   createdAt: string;
 }

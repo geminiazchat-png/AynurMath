@@ -2,6 +2,7 @@ import {
   computePaymentWindow,
   type BootstrapPayload,
   type DayLabelMode,
+  type GroupMessageAudience,
   type LessonCompletionRecord,
   type LessonRating,
   type LoginPortal,
@@ -10,6 +11,7 @@ import { getSupabaseClient, supabase } from './supabase';
 import {
   clearAllLessonCompletionsLocal,
   getStoredAutoReset,
+  getStoredGroupParents,
   getStoredLessonCompletions,
   getStoredReferenceDay,
   getStoredStudentGrades,
@@ -17,6 +19,7 @@ import {
   setLessonStudentRatingLocal,
   setStoredAutoReset,
   setStoredDayLabelMode,
+  setStoredGroupParents,
   setStoredReferenceDay,
   setStoredStudentGrade,
   toggleLessonCompletionLocal,
@@ -127,10 +130,21 @@ export function hydrateBootstrap(raw: BootstrapPayload): BootstrapPayload {
     };
   }
 
+  const localGroupParents = getStoredGroupParents();
+  const groups = (raw.groups || []).map((g) => ({
+    ...g,
+    studentIds: Array.isArray(g.studentIds) ? g.studentIds : [],
+    parentIds:
+      Array.isArray(g.parentIds) && g.parentIds.length > 0
+        ? g.parentIds
+        : localGroupParents[g.id] || [],
+  }));
+
   return {
     ...raw,
     user: currentUser,
     users,
+    groups,
     settings: {
       ...raw.settings,
       dayLabelMode,
@@ -563,6 +577,7 @@ export async function teacherCreateGroup(payload: {
   name: string;
   description: string;
   studentIds: string[];
+  parentIds?: string[];
   durationMinutes?: number | null;
   initialLessons?: Array<{
     dayOfWeek: string;
@@ -572,16 +587,43 @@ export async function teacherCreateGroup(payload: {
     room?: string;
   }>;
 }): Promise<{ ok: boolean; bootstrap: BootstrapPayload }> {
-  const res = await rpc<{ ok: boolean; bootstrap: BootstrapPayload }>('teacher_create_group', {
-    p_token: requireToken(),
-    p_name: payload.name,
-    p_description: payload.description,
-    p_student_ids: payload.studentIds,
-    p_duration_minutes: payload.durationMinutes ?? null,
-    p_initial_lessons: payload.initialLessons ?? [],
-  });
+  const parentIds = payload.parentIds ?? [];
+  let res: { ok: boolean; bootstrap: BootstrapPayload };
+  try {
+    res = await rpc<{ ok: boolean; bootstrap: BootstrapPayload }>('teacher_create_group', {
+      p_token: requireToken(),
+      p_name: payload.name,
+      p_description: payload.description,
+      p_student_ids: payload.studentIds,
+      p_duration_minutes: payload.durationMinutes ?? null,
+      p_initial_lessons: payload.initialLessons ?? [],
+      p_parent_ids: parentIds,
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    if (msg.includes('hələ yaradılmayıb') || msg.includes('schema.sql')) {
+      res = await rpc<{ ok: boolean; bootstrap: BootstrapPayload }>('teacher_create_group', {
+        p_token: requireToken(),
+        p_name: payload.name,
+        p_description: payload.description,
+        p_student_ids: payload.studentIds,
+        p_duration_minutes: payload.durationMinutes ?? null,
+        p_initial_lessons: payload.initialLessons ?? [],
+      });
+    } else {
+      throw err;
+    }
+  }
+  if (parentIds.length > 0) {
+    const created = [...(res.bootstrap.groups || [])]
+      .reverse()
+      .find((g) => g.name.trim().toLowerCase() === payload.name.trim().toLowerCase());
+    if (created) {
+      setStoredGroupParents(created.id, parentIds);
+    }
+  }
   notifyRealtimeSync();
-  return res;
+  return { ...res, bootstrap: hydrateBootstrap(res.bootstrap) };
 }
 
 export async function teacherUpdateGroup(
@@ -592,8 +634,12 @@ export async function teacherUpdateGroup(
     clearDuration?: boolean;
     name?: string;
     description?: string;
+    parentIds?: string[] | null;
   }
 ): Promise<{ ok: boolean; bootstrap: BootstrapPayload }> {
+  if (opts?.parentIds !== undefined && opts.parentIds !== null) {
+    setStoredGroupParents(groupId, opts.parentIds);
+  }
   let res: { ok: boolean; bootstrap: BootstrapPayload };
   try {
     res = await rpc<{ ok: boolean; bootstrap: BootstrapPayload }>('teacher_update_group', {
@@ -604,24 +650,95 @@ export async function teacherUpdateGroup(
       p_clear_duration: Boolean(opts?.clearDuration),
       p_name: opts?.name ?? null,
       p_description: opts?.description ?? null,
+      p_parent_ids: opts?.parentIds ?? null,
     });
   } catch (err) {
     const msg = err instanceof Error ? err.message : '';
     if (msg.includes('hələ yaradılmayıb') || msg.includes('schema.sql')) {
-      // Fallback for older 5-param signature
-      res = await rpc<{ ok: boolean; bootstrap: BootstrapPayload }>('teacher_update_group', {
-        p_token: requireToken(),
-        p_group_id: groupId,
-        p_student_ids: studentIds,
-        p_duration_minutes: opts?.durationMinutes ?? null,
-        p_clear_duration: Boolean(opts?.clearDuration),
-      });
+      try {
+        res = await rpc<{ ok: boolean; bootstrap: BootstrapPayload }>('teacher_update_group', {
+          p_token: requireToken(),
+          p_group_id: groupId,
+          p_student_ids: studentIds,
+          p_duration_minutes: opts?.durationMinutes ?? null,
+          p_clear_duration: Boolean(opts?.clearDuration),
+          p_name: opts?.name ?? null,
+          p_description: opts?.description ?? null,
+        });
+      } catch {
+        res = await rpc<{ ok: boolean; bootstrap: BootstrapPayload }>('teacher_update_group', {
+          p_token: requireToken(),
+          p_group_id: groupId,
+          p_student_ids: studentIds,
+          p_duration_minutes: opts?.durationMinutes ?? null,
+          p_clear_duration: Boolean(opts?.clearDuration),
+        });
+      }
     } else {
       throw err;
     }
   }
   notifyRealtimeSync();
   return { ...res, bootstrap: hydrateBootstrap(res.bootstrap) };
+}
+
+export async function teacherSendGroupMessage(
+  groupId: string,
+  audience: GroupMessageAudience,
+  text: string,
+  currentBootstrap: BootstrapPayload
+): Promise<{ ok: boolean; sentCount: number; bootstrap: BootstrapPayload }> {
+  const cleaned = text.trim();
+  if (!cleaned) {
+    throw new Error('Mesaj mətni boş ola bilməz.');
+  }
+  try {
+    const res = await rpc<{ ok: boolean; sentCount: number; bootstrap: BootstrapPayload }>(
+      'teacher_send_group_message',
+      {
+        p_token: requireToken(),
+        p_group_id: groupId,
+        p_audience: audience,
+        p_text: cleaned,
+      }
+    );
+    notifyRealtimeSync();
+    return { ...res, bootstrap: hydrateBootstrap(res.bootstrap) };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    if (!msg.includes('hələ yaradılmayıb') && !msg.includes('schema.sql')) {
+      throw err;
+    }
+    // Fallback for older DB schema: send individual messages via message_send RPC
+    const grp = currentBootstrap.groups.find((g) => g.id === groupId);
+    if (!grp) throw new Error('Qrup tapılmadı.');
+    const label =
+      audience === 'students'
+        ? 'Şagirdlər'
+        : audience === 'parents'
+        ? 'Valideynlər'
+        : 'Şagirdlər və Valideynlər';
+    const targetIds = Array.from(
+      new Set([
+        ...(audience === 'students' || audience === 'both' ? grp.studentIds : []),
+        ...(audience === 'parents' || audience === 'both' ? grp.parentIds || [] : []),
+      ])
+    );
+    if (targetIds.length === 0) {
+      throw new Error('Seçilmiş bölmədə heç bir üzv yoxdur.');
+    }
+    let lastBootstrap = currentBootstrap;
+    for (const uid of targetIds) {
+      const sent = await sendChatMessage({
+        conversationUserId: uid,
+        kind: 'text',
+        text: `[${grp.name} · ${label}] ${cleaned}`,
+      });
+      lastBootstrap = sent.bootstrap;
+    }
+    notifyRealtimeSync();
+    return { ok: true, sentCount: targetIds.length, bootstrap: hydrateBootstrap(lastBootstrap) };
+  }
 }
 
 export async function teacherDeleteGroup(

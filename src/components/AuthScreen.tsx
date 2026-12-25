@@ -52,7 +52,6 @@ function readFirstLoginUsed(): boolean {
 
 export function AuthScreen({ onSuccess }: AuthScreenProps) {
   const [firstLoginUsed, setFirstLoginUsed] = useState<boolean>(() => readFirstLoginUsed());
-  const [teacherOverride, setTeacherOverride] = useState(false);
   const [portal, setPortal] = useState<LoginPortal | null>(null);
   const [method, setMethod] = useState<AuthMethod>(() => (readFirstLoginUsed() ? 'gmail' : 'first'));
   const keepSignedIn = true;
@@ -114,7 +113,6 @@ export function AuthScreen({ onSuccess }: AuthScreenProps) {
             // ignore storage errors
           }
           setFirstLoginUsed(false);
-          setTeacherOverride(false);
           setMethod('first');
         }
       } catch {
@@ -135,7 +133,6 @@ export function AuthScreen({ onSuccess }: AuthScreenProps) {
   function resetPortal(nextPortal: LoginPortal | null) {
     const used = readFirstLoginUsed();
     setFirstLoginUsed(used);
-    setTeacherOverride(false);
     setPortal(nextPortal);
     setMethod(used ? 'gmail' : 'first');
     setGmailStep('credentials');
@@ -528,18 +525,14 @@ export function AuthScreen({ onSuccess }: AuthScreenProps) {
                     )}
                     <button
                       type="button"
-                      disabled={!firstLoginUsed && !teacherOverride}
                       onClick={() => {
-                        if (!firstLoginUsed && !teacherOverride) return;
                         setMethod('gmail');
                         setError('');
                       }}
-                      className={`py-2.5 px-2 rounded-lg text-xs sm:text-sm font-medium flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
-                        !firstLoginUsed && !teacherOverride
-                          ? 'text-slate-400 opacity-60 cursor-not-allowed'
-                          : method === 'gmail'
-                          ? 'bg-white text-[#1D63ED] shadow-sm cursor-pointer'
-                          : 'text-[#556C8F] hover:text-[#0F1F3D] cursor-pointer'
+                      className={`py-2.5 px-2 rounded-lg text-xs sm:text-sm font-medium flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+                        method === 'gmail'
+                          ? 'bg-white text-[#1D63ED] shadow-sm'
+                          : 'text-[#556C8F] hover:text-[#0F1F3D]'
                       }`}
                     >
                       <Mail className="w-3.5 h-3.5 shrink-0" />
@@ -547,18 +540,14 @@ export function AuthScreen({ onSuccess }: AuthScreenProps) {
                     </button>
                     <button
                       type="button"
-                      disabled={!firstLoginUsed}
                       onClick={() => {
-                        if (!firstLoginUsed) return;
                         setMethod('phone');
                         setError('');
                       }}
-                      className={`py-2.5 px-2 rounded-lg text-xs sm:text-sm font-medium flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
-                        !firstLoginUsed
-                          ? 'text-slate-400 opacity-60 cursor-not-allowed'
-                          : method === 'phone'
-                          ? 'bg-white text-[#1D63ED] shadow-sm cursor-pointer'
-                          : 'text-[#556C8F] hover:text-[#0F1F3D] cursor-pointer'
+                      className={`py-2.5 px-2 rounded-lg text-xs sm:text-sm font-medium flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+                        method === 'phone'
+                          ? 'bg-white text-[#1D63ED] shadow-sm'
+                          : 'text-[#556C8F] hover:text-[#0F1F3D]'
                       }`}
                     >
                       <Phone className="w-3.5 h-3.5 shrink-0" />
@@ -640,22 +629,6 @@ export function AuthScreen({ onSuccess }: AuthScreenProps) {
                       {loading ? 'Daxil olunur...' : 'Daxil ol'}
                       {!loading && <ArrowRight className="w-4 h-4" />}
                     </button>
-
-                    {portal === 'parent' && !firstLoginUsed && (
-                      <div className="pt-1 text-center">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setTeacherOverride(true);
-                            setMethod('gmail');
-                            setError('');
-                          }}
-                          className="text-xs text-[#647B9E] hover:text-[#1D63ED] hover:underline cursor-pointer"
-                        >
-                          Müəllimə hesabı ilə (OTP) daxil ol
-                        </button>
-                      </div>
-                    )}
                   </form>
                 )}
 

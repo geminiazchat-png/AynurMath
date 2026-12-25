@@ -8,11 +8,13 @@ import {
   Copy,
   Info,
   Lock,
+  MessageCircle,
   MoreHorizontal,
   Pencil,
   Plus,
   RotateCcw,
   Save,
+  Send,
   Trash2,
   Unlock,
   UserPlus,
@@ -28,6 +30,7 @@ import {
   type ExamAudience,
   type ExamShareMode,
   type GraceUnit,
+  type GroupMessageAudience,
   type PublicUser,
   type StudyGroup,
   computeEndTimeHHMM,
@@ -49,6 +52,7 @@ import {
   teacherResetAllFirstLogin,
   teacherResetFirstLogin,
   teacherReviewPayment,
+  teacherSendGroupMessage,
   teacherUpdateGroup,
   teacherUpdateSettings,
   teacherUpdateUser,
@@ -88,7 +92,16 @@ export function TeacherPanel({ section, data, onSync }: TeacherPanelProps) {
   const [editGroupDesc, setEditGroupDesc] = useState('');
   const [editGroupDuration, setEditGroupDuration] = useState('');
   const [editGroupStudentIds, setEditGroupStudentIds] = useState<string[]>([]);
+  const [editGroupParentIds, setEditGroupParentIds] = useState<string[]>([]);
   const [editGroupSaving, setEditGroupSaving] = useState(false);
+
+  // --- Group messaging modal state ---
+  const [messagingGroup, setMessagingGroup] = useState<StudyGroup | null>(null);
+  const [msgToStudents, setMsgToStudents] = useState(true);
+  const [msgToParents, setMsgToParents] = useState(false);
+  const [msgText, setMsgText] = useState('');
+  const [msgSending, setMsgSending] = useState(false);
+  const [msgError, setMsgError] = useState('');
 
   // --- Edit User modal state ---
   const [editingUser, setEditingUser] = useState<PublicUser | null>(null);
@@ -114,6 +127,7 @@ export function TeacherPanel({ section, data, onSync }: TeacherPanelProps) {
   const [groupName, setGroupName] = useState('');
   const [groupDesc, setGroupDesc] = useState('');
   const [groupStudentIds, setGroupStudentIds] = useState<string[]>([]);
+  const [groupParentIds, setGroupParentIds] = useState<string[]>([]);
   const [groupDuration, setGroupDuration] = useState('');
   const [g1Day, setG1Day] = useState(DAYS_OF_WEEK[0]);
   const [g1Start, setG1Start] = useState('15:00');
@@ -157,6 +171,7 @@ export function TeacherPanel({ section, data, onSync }: TeacherPanelProps) {
   const [graceUnit, setGraceUnit] = useState<GraceUnit>(data.settings.graceUnit);
 
   const students = data.users.filter((u) => u.role === 'student');
+  const parents = data.users.filter((u) => u.role === 'parent');
   const allNonTeacher = data.users.filter((u) => u.role !== 'teacher');
 
   async function copyField(key: string, text: string) {
@@ -426,6 +441,60 @@ export function TeacherPanel({ section, data, onSync }: TeacherPanelProps) {
     setEditGroupDesc(grp.description || '');
     setEditGroupDuration(grp.durationMinutes ? String(grp.durationMinutes) : '');
     setEditGroupStudentIds(grp.studentIds || []);
+    setEditGroupParentIds(grp.parentIds || []);
+  }
+
+  function openGroupMessage(grp: StudyGroup) {
+    setOpenGroupMenuId(null);
+    setMessagingGroup(grp);
+    setMsgToStudents(true);
+    setMsgToParents(false);
+    setMsgText('');
+    setMsgError('');
+  }
+
+  async function handleSendGroupMessage(e: React.FormEvent) {
+    e.preventDefault();
+    if (!messagingGroup) return;
+    if (!msgToStudents && !msgToParents) {
+      setMsgError('Ən azı bir bölmə seçin: Şagirdlər və ya Valideynlər.');
+      return;
+    }
+    if (!msgText.trim()) {
+      setMsgError('Mesaj mətni boş ola bilməz.');
+      return;
+    }
+    const audience: GroupMessageAudience =
+      msgToStudents && msgToParents ? 'both' : msgToStudents ? 'students' : 'parents';
+    const targetCount = new Set([
+      ...(msgToStudents ? messagingGroup.studentIds || [] : []),
+      ...(msgToParents ? messagingGroup.parentIds || [] : []),
+    ]).size;
+    if (targetCount === 0) {
+      setMsgError('Seçilmiş bölmədə hələ heç bir üzv yoxdur.');
+      return;
+    }
+    setMsgError('');
+    setMsgSending(true);
+    try {
+      const res = await teacherSendGroupMessage(
+        messagingGroup.id,
+        audience,
+        msgText.trim(),
+        data
+      );
+      onSync(res.bootstrap);
+      const sentName = messagingGroup.name;
+      setMessagingGroup(null);
+      setMsgText('');
+      showOk(
+        `"${sentName}" qrupuna mesaj göndərildi (${res.sentCount ?? targetCount} nəfər).`
+      );
+    } catch (err) {
+      setMsgError(err instanceof Error ? err.message : 'Mesaj göndərilmədi.');
+    } finally {
+      setMsgSending(false);
+    }
   }
 
   async function handleSaveEditGroup(e: React.FormEvent) {
@@ -444,6 +513,7 @@ export function TeacherPanel({ section, data, onSync }: TeacherPanelProps) {
         description: editGroupDesc.trim(),
         durationMinutes: parsedDur,
         clearDuration: rawDur === '',
+        parentIds: editGroupParentIds,
       });
       onSync(res.bootstrap);
       setEditingGroup(null);
@@ -480,6 +550,7 @@ export function TeacherPanel({ section, data, onSync }: TeacherPanelProps) {
         name: groupName,
         description: groupDesc,
         studentIds: groupStudentIds,
+        parentIds: groupParentIds,
         durationMinutes: parsedGroupDuration,
         initialLessons: [
           {
@@ -502,8 +573,9 @@ export function TeacherPanel({ section, data, onSync }: TeacherPanelProps) {
       setGroupName('');
       setGroupDesc('');
       setGroupStudentIds([]);
+      setGroupParentIds([]);
       setGroupDuration('');
-      showOk('Qrup və həftədə 2 hazırlıq dərsi yaradıldı.');
+      showOk('Qrup (şagird və valideyn bölmələri) və həftədə 2 hazırlıq dərsi yaradıldı.');
     } catch (err) {
       showErr(err);
     }
@@ -515,6 +587,18 @@ export function TeacherPanel({ section, data, onSync }: TeacherPanelProps) {
       : [...currentIds, studentId];
     try {
       const res = await teacherUpdateGroup(groupId, next);
+      onSync(res.bootstrap);
+    } catch (err) {
+      showErr(err);
+    }
+  }
+
+  async function handleToggleGroupParent(groupId: string, parentId: string, currentIds: string[]) {
+    const next = currentIds.includes(parentId)
+      ? currentIds.filter((x) => x !== parentId)
+      : [...currentIds, parentId];
+    try {
+      const res = await teacherUpdateGroup(groupId, null, { parentIds: next });
       onSync(res.bootstrap);
     } catch (err) {
       showErr(err);
@@ -1306,36 +1390,78 @@ export function TeacherPanel({ section, data, onSync }: TeacherPanelProps) {
                   />
                 </div>
 
-                {students.length > 0 && (
+                <div className="space-y-3 border-t border-[#EDF3FB] pt-3">
                   <div>
-                    <div className="text-xs font-medium text-[#556C8F] mb-2">Şagirdləri seçin</div>
-                    <div className="flex flex-wrap gap-2">
-                      {students.map((st) => {
-                        const active = groupStudentIds.includes(st.id);
-                        return (
-                          <button
-                            key={st.id}
-                            type="button"
-                            onClick={() =>
-                              setGroupStudentIds((prev) =>
-                                prev.includes(st.id)
-                                  ? prev.filter((x) => x !== st.id)
-                                  : [...prev, st.id]
-                              )
-                            }
-                            className={`px-3 py-1.5 rounded-lg text-xs font-medium border cursor-pointer ${
-                              active
-                                ? 'bg-[#1D63ED] border-[#1D63ED] text-white'
-                                : 'bg-[#F8FBFF] border-[#DCE7F5] text-[#385073]'
-                            }`}
-                          >
-                            {st.fullName || st.username}
-                          </button>
-                        );
-                      })}
+                    <div className="text-xs font-bold text-[#0F1F3D] mb-2">
+                      Şagirdlər bölməsi ({groupStudentIds.length})
                     </div>
+                    {students.length === 0 ? (
+                      <div className="text-xs text-[#647B9E]">Hələ şagird hesabı yaradılmayıb.</div>
+                    ) : (
+                      <div className="flex flex-wrap gap-2">
+                        {students.map((st) => {
+                          const active = groupStudentIds.includes(st.id);
+                          return (
+                            <button
+                              key={st.id}
+                              type="button"
+                              onClick={() =>
+                                setGroupStudentIds((prev) =>
+                                  prev.includes(st.id)
+                                    ? prev.filter((x) => x !== st.id)
+                                    : [...prev, st.id]
+                                )
+                              }
+                              className={`px-3 py-1.5 rounded-lg text-xs font-medium border cursor-pointer ${
+                                active
+                                  ? 'bg-[#1D63ED] border-[#1D63ED] text-white'
+                                  : 'bg-[#F8FBFF] border-[#DCE7F5] text-[#385073]'
+                              }`}
+                            >
+                              {st.fullName || st.username}
+                              {st.classGrade ? ` · ${st.classGrade}` : ''}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
-                )}
+
+                  <div>
+                    <div className="text-xs font-bold text-[#0F1F3D] mb-2">
+                      Valideynlər bölməsi ({groupParentIds.length})
+                    </div>
+                    {parents.length === 0 ? (
+                      <div className="text-xs text-[#647B9E]">Hələ valideyn hesabı yaradılmayıb.</div>
+                    ) : (
+                      <div className="flex flex-wrap gap-2">
+                        {parents.map((pr) => {
+                          const active = groupParentIds.includes(pr.id);
+                          return (
+                            <button
+                              key={pr.id}
+                              type="button"
+                              onClick={() =>
+                                setGroupParentIds((prev) =>
+                                  prev.includes(pr.id)
+                                    ? prev.filter((x) => x !== pr.id)
+                                    : [...prev, pr.id]
+                                )
+                              }
+                              className={`px-3 py-1.5 rounded-lg text-xs font-medium border cursor-pointer ${
+                                active
+                                  ? 'bg-[#0F766E] border-[#0F766E] text-white'
+                                  : 'bg-[#F8FBFF] border-[#DCE7F5] text-[#385073]'
+                              }`}
+                            >
+                              {pr.fullName || pr.username}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </div>
 
                 {/* 2 Weekly Preparation Lessons */}
                 <div className="border-t border-[#EDF3FB] pt-4 space-y-3">
@@ -1508,6 +1634,14 @@ export function TeacherPanel({ section, data, onSync }: TeacherPanelProps) {
                                   <Pencil className="w-3.5 h-3.5 text-[#1D63ED]" />
                                   Qrupu redaktə et
                                 </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openGroupMessage(grp)}
+                                  className="w-full px-3.5 py-2 text-left hover:bg-[#F4F8FD] text-[#0F1F3D] flex items-center gap-2 cursor-pointer"
+                                >
+                                  <MessageCircle className="w-3.5 h-3.5 text-[#0F766E]" />
+                                  Qrupa mesaj göndər
+                                </button>
                                 <div className="my-1 border-t border-[#EDF3FB]" />
                                 <button
                                   type="button"
@@ -1522,28 +1656,78 @@ export function TeacherPanel({ section, data, onSync }: TeacherPanelProps) {
                           )}
                         </div>
                       </div>
-                      <div className="flex flex-wrap gap-1.5">
-                        {students.length === 0 ? (
-                          <span className="text-xs text-[#647B9E]">Əvvəl şagird hesabı yaradın.</span>
-                        ) : (
-                          students.map((st) => {
-                            const inGrp = grp.studentIds.includes(st.id);
-                            return (
-                              <button
-                                key={st.id}
-                                type="button"
-                                onClick={() => handleToggleGroupStudent(grp.id, st.id, grp.studentIds)}
-                                className={`px-2.5 py-1 rounded-lg text-xs font-medium border cursor-pointer ${
-                                  inGrp
-                                    ? 'bg-[#1D63ED] border-[#1D63ED] text-white'
-                                    : 'bg-white border-[#DCE7F5] text-[#4A6182]'
-                                }`}
-                              >
-                                {st.fullName || st.username}
-                              </button>
-                            );
-                          })
-                        )}
+
+                      {/* Students sub-group */}
+                      <div className="space-y-1.5">
+                        <div className="text-[11px] font-bold text-[#1D63ED]">
+                          Şagirdlər ({grp.studentIds.length})
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {students.length === 0 ? (
+                            <span className="text-xs text-[#647B9E]">Əvvəl şagird hesabı yaradın.</span>
+                          ) : (
+                            students.map((st) => {
+                              const inGrp = grp.studentIds.includes(st.id);
+                              return (
+                                <button
+                                  key={st.id}
+                                  type="button"
+                                  onClick={() => handleToggleGroupStudent(grp.id, st.id, grp.studentIds)}
+                                  className={`px-2.5 py-1 rounded-lg text-xs font-medium border cursor-pointer ${
+                                    inGrp
+                                      ? 'bg-[#1D63ED] border-[#1D63ED] text-white'
+                                      : 'bg-white border-[#DCE7F5] text-[#4A6182]'
+                                  }`}
+                                >
+                                  {st.fullName || st.username}
+                                </button>
+                              );
+                            })
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Parents sub-group */}
+                      <div className="space-y-1.5 border-t border-[#E6EFFA] pt-2.5">
+                        <div className="text-[11px] font-bold text-[#0F766E]">
+                          Valideynlər ({(grp.parentIds || []).length})
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {parents.length === 0 ? (
+                            <span className="text-xs text-[#647B9E]">Əvvəl valideyn hesabı yaradın.</span>
+                          ) : (
+                            parents.map((pr) => {
+                              const inGrp = (grp.parentIds || []).includes(pr.id);
+                              return (
+                                <button
+                                  key={pr.id}
+                                  type="button"
+                                  onClick={() =>
+                                    handleToggleGroupParent(grp.id, pr.id, grp.parentIds || [])
+                                  }
+                                  className={`px-2.5 py-1 rounded-lg text-xs font-medium border cursor-pointer ${
+                                    inGrp
+                                      ? 'bg-[#0F766E] border-[#0F766E] text-white'
+                                      : 'bg-white border-[#DCE7F5] text-[#4A6182]'
+                                  }`}
+                                >
+                                  {pr.fullName || pr.username}
+                                </button>
+                              );
+                            })
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="pt-1 flex justify-end">
+                        <button
+                          type="button"
+                          onClick={() => openGroupMessage(grp)}
+                          className="px-3 py-1.5 rounded-lg bg-white border border-[#DCE7F5] hover:border-[#1D63ED] text-[#0F1F3D] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <MessageCircle className="w-3.5 h-3.5 text-[#1D63ED]" />
+                          Mesaj göndər
+                        </button>
                       </div>
                     </div>
                   );
@@ -2568,6 +2752,28 @@ export function TeacherPanel({ section, data, onSync }: TeacherPanelProps) {
                 )}
               </div>
               <div className="space-y-2">
+                <div className="text-xs font-bold text-[#0F766E]">
+                  Valideynlər bölməsi ({(viewingGroup.parentIds || []).length})
+                </div>
+                {(viewingGroup.parentIds || []).length === 0 ? (
+                  <p className="text-xs text-[#647B9E]">Bu qrupda hələ valideyn yoxdur.</p>
+                ) : (
+                  <div className="flex flex-wrap gap-1.5">
+                    {(viewingGroup.parentIds || []).map((pid) => {
+                      const pr = parents.find((x) => x.id === pid);
+                      return pr ? (
+                        <span
+                          key={pid}
+                          className="px-2.5 py-1 rounded-lg bg-[#F0FDFA] border border-[#CCFBF1] text-[#0F766E] text-xs font-medium"
+                        >
+                          {pr.fullName || pr.username}
+                        </span>
+                      ) : null;
+                    })}
+                  </div>
+                )}
+              </div>
+              <div className="space-y-2">
                 <div className="text-xs font-bold text-[#0F1F3D]">Hazırlıq cədvəli</div>
                 {data.schedules.filter((s) => s.groupId === viewingGroup.id).length === 0 ? (
                   <p className="text-xs text-[#647B9E]">Cədvəl əlavə edilməyib.</p>
@@ -2590,6 +2796,18 @@ export function TeacherPanel({ section, data, onSync }: TeacherPanelProps) {
                 )}
               </div>
               <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const g = viewingGroup;
+                    setViewingGroup(null);
+                    openGroupMessage(g);
+                  }}
+                  className="px-4 py-2 rounded-xl border border-[#CBD9EE] bg-[#F8FBFF] text-[#0F1F3D] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <MessageCircle className="w-3.5 h-3.5 text-[#1D63ED]" />
+                  Mesaj göndər
+                </button>
                 <button
                   type="button"
                   onClick={() => {
@@ -2694,6 +2912,38 @@ export function TeacherPanel({ section, data, onSync }: TeacherPanelProps) {
                   </div>
                 </div>
               )}
+              {parents.length > 0 && (
+                <div>
+                  <div className="text-xs font-bold text-[#0F766E] mb-2">
+                    Valideynlər bölməsi ({editGroupParentIds.length})
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {parents.map((pr) => {
+                      const active = editGroupParentIds.includes(pr.id);
+                      return (
+                        <button
+                          key={pr.id}
+                          type="button"
+                          onClick={() =>
+                            setEditGroupParentIds((prev) =>
+                              prev.includes(pr.id)
+                                ? prev.filter((id) => id !== pr.id)
+                                : [...prev, pr.id]
+                            )
+                          }
+                          className={`px-3 py-1.5 rounded-lg text-xs font-medium border cursor-pointer ${
+                            active
+                              ? 'bg-[#0F766E] border-[#0F766E] text-white'
+                              : 'bg-[#F8FBFF] border-[#DCE7F5] text-[#385073]'
+                          }`}
+                        >
+                          {pr.fullName || pr.username}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
@@ -2708,6 +2958,128 @@ export function TeacherPanel({ section, data, onSync }: TeacherPanelProps) {
                   className="px-5 py-2 rounded-xl bg-[#1D63ED] hover:bg-[#1650C4] text-white text-xs font-semibold cursor-pointer"
                 >
                   {editGroupSaving ? 'Saxlanılır...' : 'Yadda saxla'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== GROUP MESSAGE MODAL ==================== */}
+      {messagingGroup && (
+        <div
+          className="fixed inset-0 z-50 bg-[#0F1F3D]/55 backdrop-blur-[2px] flex items-center justify-center p-4"
+          onClick={() => setMessagingGroup(null)}
+        >
+          <div
+            className="bg-white border border-[#DCE7F5] rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-6 py-4 border-b border-[#E6EFFA] flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold text-[#0F1F3D] flex items-center gap-2">
+                  <MessageCircle className="w-4 h-4 text-[#1D63ED]" />
+                  Qrupa mesaj göndər
+                </h3>
+                <p className="text-xs text-[#647B9E] mt-0.5">{messagingGroup.name}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMessagingGroup(null)}
+                className="p-1.5 rounded-lg text-[#647B9E] hover:bg-[#F0F5FC] cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form onSubmit={handleSendGroupMessage} className="p-6 space-y-4">
+              <div className="space-y-2">
+                <div className="text-xs font-bold text-[#0F1F3D]">Kimə göndərilsin?</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <label
+                    className={`p-3 rounded-xl border flex items-center gap-2.5 cursor-pointer transition-colors ${
+                      msgToStudents
+                        ? 'bg-[#EFF5FF] border-[#1D63ED] text-[#0F1F3D]'
+                        : 'bg-white border-[#DCE7F5] text-[#556C8F]'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={msgToStudents}
+                      onChange={(e) => setMsgToStudents(e.target.checked)}
+                      className="w-4 h-4 accent-[#1D63ED]"
+                    />
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold">Şagirdlər bölməsi</div>
+                      <div className="text-[11px] text-[#647B9E] font-mono tabular-nums">
+                        {messagingGroup.studentIds.length} şagird
+                      </div>
+                    </div>
+                  </label>
+
+                  <label
+                    className={`p-3 rounded-xl border flex items-center gap-2.5 cursor-pointer transition-colors ${
+                      msgToParents
+                        ? 'bg-[#F0FDFA] border-[#0F766E] text-[#0F1F3D]'
+                        : 'bg-white border-[#DCE7F5] text-[#556C8F]'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={msgToParents}
+                      onChange={(e) => setMsgToParents(e.target.checked)}
+                      className="w-4 h-4 accent-[#0F766E]"
+                    />
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold">Valideynlər bölməsi</div>
+                      <div className="text-[11px] text-[#647B9E] font-mono tabular-nums">
+                        {(messagingGroup.parentIds || []).length} valideyn
+                      </div>
+                    </div>
+                  </label>
+                </div>
+
+                {msgToStudents && msgToParents && (
+                  <div className="text-[11px] font-semibold text-[#1D63ED] bg-[#EFF5FF] border border-[#BFDBFE] rounded-lg px-3 py-1.5">
+                    Hər iki bölmə aktivdir — mesaj həm şagirdlərə, həm də valideynlərə göndəriləcək.
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[#556C8F] mb-1">
+                  Mesaj mətni *
+                </label>
+                <textarea
+                  rows={4}
+                  required
+                  value={msgText}
+                  onChange={(e) => setMsgText(e.target.value)}
+                  placeholder="Məs: Sabahkı dərs saat 16:00-da başlayacaq..."
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#CEDCEE] bg-[#FBFDFF] text-sm focus:outline-none focus:border-[#1D63ED] resize-none"
+                />
+              </div>
+
+              {msgError && (
+                <div className="text-xs text-[#B91C1C] bg-[#FEF2F2] border border-[#FECACA] rounded-xl px-3 py-2">
+                  {msgError}
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setMessagingGroup(null)}
+                  className="px-4 py-2 rounded-xl border border-[#CBD9EE] text-xs font-medium text-[#385073] cursor-pointer"
+                >
+                  Ləğv et
+                </button>
+                <button
+                  type="submit"
+                  disabled={msgSending || (!msgToStudents && !msgToParents)}
+                  className="px-5 py-2 rounded-xl bg-[#1D63ED] hover:bg-[#1650C4] disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  {msgSending ? 'Göndərilir...' : 'Göndər'}
                 </button>
               </div>
             </form>
